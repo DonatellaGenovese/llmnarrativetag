@@ -228,7 +228,7 @@ def judge_one(narrative: str, judge: str, prompt: dict, max_tokens: int) -> dict
 
 def load_from_runs(runs: Path, block: str, models: List[str], accepted_only: bool,
                    glossary: Optional[dict] = None, which: str = "final",
-                   banned_terms: tuple = ()) -> Dict[str, dict]:
+                   task=None) -> Dict[str, dict]:
     """Narratives straight out of a sweep, keyed `<model-short>-<jet_id>`.
 
     `which` picks the attempt read from each jet. `final` is the delivered
@@ -272,7 +272,7 @@ def load_from_runs(runs: Path, block: str, models: List[str], accepted_only: boo
             if att is None:
                 continue
             passes = verify(att["completion"]["text"], r["artefact"], glossary=glossary,
-                            banned_terms=banned_terms).ok
+                            task=task).ok
             if accepted_only and which == "final" and not passes:
                 continue
             text = re.sub(r"[ \t]{2,}", " ",
@@ -324,8 +324,7 @@ def main() -> None:
     p.add_argument("--include-rejected", action="store_true",
                    help="With --from-runs, also score narratives that failed verification")
     p.add_argument("--config", type=Path, default=repo / "narrative/configs/narrative_top.yaml",
-                   help="With --from-runs, the narrative config of the use case "
-                        "(narrative_anomaly.yaml for anomaly detection)")
+                   help="With --from-runs, the narrative config of the use case")
     p.add_argument("--jets", type=int, nargs="+", default=None,
                    help="With --from-runs, score only these jet ids (every model's narrative of each)")
     args = p.parse_args()
@@ -339,9 +338,9 @@ def main() -> None:
         runs = repo / repo_cfg["outputs"]["narratives"]
         gens = args.models or [g["name"] for g in repo_cfg["generators"]]
         glossary = load_glossary(repo / repo_cfg["glossary"]["path"], require_reviewed=True)
-        banned = tuple((repo_cfg.get("verifier") or {}).get("banned_terms") or ())
+        from narrative.task import load_task
         meta = load_from_runs(runs, args.from_runs, gens, not args.include_rejected, glossary,
-                              which=args.attempt, banned_terms=banned)
+                              which=args.attempt, task=load_task(repo_cfg))
         if args.jets:
             keep = set(args.jets)
             meta = {k: v for k, v in meta.items() if v["jet_id"] in keep}

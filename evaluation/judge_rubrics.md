@@ -24,7 +24,6 @@ for each observable is imposed by the task and is not penalised.
 
 > "The physical interpretations are correct, and they help a physicist see what
 > kind of jet structure lies behind the decision."
-> (AD: "… what kind of jet structure makes this jet look anomalous or ordinary.")
 
 | score | anchor |
 |---|---|
@@ -42,15 +41,10 @@ jet-substructure knowledge. A clear physical error is one of:
   error; it is one only when the low-value reading is applied to this jet.
 - **Wrong physics for the observable**, e.g. a low tau32 read as two-pronged,
   or constituent multiplicity read as a count of prongs.
-- **Overreach.**
-  - Top tagging: an interpretation asserted as certain fact about this jet
-    ("this jet is a top decaying to bW"), or physics not given in the text
-    (mass values, decay mechanisms). Saying that a value is consistent with, or
-    typical of, a top decay or QCD radiation is fine.
-  - AD: any claim about what the jet is or what produced it (a particle, a
-    decay, a process, "signal", new physics), however hedged, and any claim
-    about how anomalous jets are distributed. Describing how the jet differs
-    from the background reference is fine.
+- **Overreach.** An interpretation asserted as certain fact about this jet
+  ("this jet is a top decaying to bW"), or physics not given in the text
+  (mass values, decay mechanisms). Saying that a value is consistent with, or
+  typical of, a top decay or QCD radiation is fine.
 
 A physical picture must follow the contributions the narrative reports, not
 the reader's expectations: when an observable pushes against what its physics
@@ -61,14 +55,11 @@ decision is not. Whether the decision is right is out of scope.
 
 > "Overall, I am satisfied with this explanation: it helped me understand why
 > the model made its decision."
-> (AD: "… why the detector found this jet anomalous or ordinary.")
 
 A helpful narrative (a) makes clear which observables drive the decision and in
 what order of weight; (b) separates what pushes towards the decision from what
-pushes against it (AD: towards anomalous or towards background); (c) conveys
-how far the decomposition accounts for the decision (AD: whether the
-interpretable model lands in the same band as the detector), and says so
-plainly when it accounts for it only partly.
+pushes against it; (c) conveys how far the decomposition accounts for the
+decision, and says so plainly when it accounts for it only partly.
 
 | score | anchor |
 |---|---|

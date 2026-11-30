@@ -3,7 +3,7 @@
 # from the JetClass pretraining (models/ParT_kin.pt), frozen. It does not use the
 # fine-tune, so it can run alongside part1_finetune.sbatch.
 #
-#   cd ~/llmnarrativetag && sbatch scripts/slurm/dump_embeddings.sbatch
+#   cd ~/llmnarrativetag && sbatch anomaly/scripts/slurm/dump_embeddings.sbatch
 #
 # Writes surrogate/outputs/top/embeddings/xcls_{train,val,test}.npz, which is
 # where anomaly.baselines and anomaly.transfer read them from.
@@ -35,7 +35,7 @@ python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 'no G
 # surrogate/outputs/top/embeddings/.
 for split in test val train; do
   echo "### $split  $(date '+%T')"
-  python "$REPO/scripts/dump_part_embeddings.py" --split "$split" --gpus 0
+  python "$REPO/anomaly/scripts/dump_part_embeddings.py" --split "$split" --gpus 0
 done
 
 # Row alignment with the dataset, which the anomaly code relies on (it joins

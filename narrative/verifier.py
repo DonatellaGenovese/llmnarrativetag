@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from types import ModuleType
 from typing import Dict, List, Optional, Sequence, Tuple
 
 # [TAG]number[/TAG], where the closing tag must match the opening one.
@@ -51,9 +52,6 @@ SCALAR_TAGS = {
     "B": "intercept",
     "N": "n_other",
     "O": "phi_other",
-    # Anomaly detection (narrative.artefact_anomaly): the detector rarity, the
-    # % of background reference jets scoring higher than this one.
-    "AR": "detector_rarity",
 }
 # `pct` is deliberately absent: it reaches the narrator as context for [S<i>]
 # but is not itself tagged.
@@ -91,8 +89,8 @@ RARITY_BANDS = ((2.0, "extreme"), (10.0, "unusual"), (float("inf"), "ordinary"))
 # per-family rates are what carry the signal. Kept as evidence that a targeted
 # fix and a measurable improvement are different claims.
 SIDE_BANDS = ((25.0, "low"), (75.0, "mid"), (float("inf"), "high"))
-# Hyphenated words parse as words (then are checked like any other), so that
-# [DEC]background-like[/DEC] is a reading rather than a malformed tag.
+# Hyphenated words parse as words (then are checked like any other), so that a
+# hyphenated reading is a reading rather than a malformed tag.
 WORD_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9_]*)\]\s*([A-Za-z]+(?:-[A-Za-z]+)*)\s*\[/\1\]")
 
 
@@ -120,23 +118,6 @@ def side_band(pct: float) -> str:
 def direction_word(phi: float, decision: str, other_class: str) -> str:
     """The class a contribution pushes towards."""
     return decision if phi >= 0 else other_class
-
-
-def ad_direction_word(phi: float, words: Dict[str, str]) -> str:
-    """Anomaly detection: contributions are not oriented, so the word depends
-    on the sign alone, with the two words the artefact declares."""
-    return words["positive"] if phi >= 0 else words["negative"]
-
-
-def ad_decision_word(decision: str, words: Dict[str, str]) -> str:
-    """The AD decision as [DEC] must carry it: the artefact's own word,
-    `anomalous` or `background-like` (prompt ad-v3: copy `decision`)."""
-    return words["positive"] if decision == "anomalous" else f"{words['negative']}-like"
-
-
-# Tag -> {written form: canonical word}. Up to prompt ad-v2 [DEC] asked for the
-# single word "background"; narratives written under it stay valid.
-WORD_ALIASES: Dict[str, Dict[str, str]] = {"DEC": {"background": "background-like"}}
 
 
 def recon_word(recon_pct: float) -> str:
@@ -172,10 +153,10 @@ class VerificationReport:
         return "FAIL: " + ", ".join(f"{k}x{n}" for k, n in sorted(kinds.items()))
 
 
-def expected_values(artefact: dict) -> Dict[str, float]:
+def expected_values(artefact: dict, task: Optional[ModuleType] = None) -> Dict[str, float]:
     """Tag name -> the value the narrative must reproduce for it."""
     expected: Dict[str, float] = {}
-    for tag, key in SCALAR_TAGS.items():
+    for tag, key in {**SCALAR_TAGS, **getattr(task, "SCALAR_TAGS", {})}.items():
         if key in artefact:
             expected[tag] = float(artefact[key])
     for position, f in enumerate(artefact.get("features", []), start=1):
@@ -186,7 +167,8 @@ def expected_values(artefact: dict) -> Dict[str, float]:
     return expected
 
 
-def required_reading_tags(artefact: dict, reading_top_k: int = READING_TOP_K) -> List[str]:
+def required_reading_tags(artefact: dict, reading_top_k: int = READING_TOP_K,
+                          task: Optional[ModuleType] = None) -> List[str]:
     """Reading tags the narrative must carry, as opposed to may carry.
 
     Every reading is checked wherever it appears; only the leading observables
@@ -196,13 +178,8 @@ def required_reading_tags(artefact: dict, reading_top_k: int = READING_TOP_K) ->
     out: List[str] = []
     if "recon_pct" in artefact:
         out.append("GQ")
-    # Anomaly detection: the decision and the two bands are always required.
-    if "direction_words" in artefact:
-        out.append("DEC")
-    if "detector_band" in artefact:
-        out.append("A")
-    if "surrogate_band" in artefact:
-        out.append("AS")
+    if task is not None and hasattr(task, "required_reading_tags"):
+        out += task.required_reading_tags(artefact)
     for position, f in enumerate(artefact.get("features", []), start=1):
         if position > reading_top_k:
             continue
@@ -215,7 +192,8 @@ def required_reading_tags(artefact: dict, reading_top_k: int = READING_TOP_K) ->
     return out
 
 
-def expected_words(artefact: dict, reading_top_k: int = READING_TOP_K) -> Dict[str, str]:
+def expected_words(artefact: dict, reading_top_k: int = READING_TOP_K,
+                   task: Optional[ModuleType] = None) -> Dict[str, str]:
     """Tag name -> the word the narrative must use, wherever it appears.
 
     Computed for every observable, not only the ones obliged to carry a reading:
@@ -227,40 +205,33 @@ def expected_words(artefact: dict, reading_top_k: int = READING_TOP_K) -> Dict[s
     if "recon_pct" in artefact:
         out["GQ"] = recon_word(float(artefact["recon_pct"]))
     decision, other = artefact.get("decision"), artefact.get("other_class")
-    # Anomaly detection: the words travel in the artefact; the bands are words
-    # the artefact already holds, computed by the builder from the rarities.
-    ad_words = artefact.get("direction_words")
-    if ad_words:
-        out["DEC"] = ad_decision_word(decision, ad_words)
-    if "detector_band" in artefact:
-        out["A"] = artefact["detector_band"]
-    if "surrogate_band" in artefact:
-        out["AS"] = artefact["surrogate_band"]
     for position, f in enumerate(artefact.get("features", []), start=1):
         index = f.get("i", position)
-        out[f"D{index}"] = (ad_direction_word(float(f["phi"]), ad_words) if ad_words
-                            else direction_word(float(f["phi"]), decision, other))
+        out[f"D{index}"] = direction_word(float(f["phi"]), decision, other)
         if "rarity" in f:
             out[f"Q{index}"] = rarity_band(float(f["rarity"]))
         if "pct" in f:
             out[f"S{index}"] = side_band(float(f["pct"]))
+    # A task may add word tags of its own, or read a core tag its own way.
+    if task is not None and hasattr(task, "expected_words"):
+        out.update(task.expected_words(artefact))
     return out
 
 
-def required_tags(artefact: dict) -> List[str]:
+def required_tags(artefact: dict, task: Optional[ModuleType] = None) -> List[str]:
     """Tags the narrative must use at least once.
 
     `n_other` / `phi_other` are exempt when no observable was held back: with
     the full basis reported there is nothing for them to describe.
     """
-    exp = expected_values(artefact)
+    exp = expected_values(artefact, task)
     if int(artefact.get("n_other", 0)) == 0:
         exp.pop("N", None)
         exp.pop("O", None)
     # The rarity number is obliged only where its reading is: quoting 4.7 after
     # having written `unusual` adds nothing, and R was the most omitted tag of
     # all on every model.
-    keep = set(required_reading_tags(artefact))
+    keep = set(required_reading_tags(artefact, task=task))
     exp = {k: v for k, v in exp.items() if not k.startswith("R") or k in keep}
     return sorted(list(exp) + [t for t in keep if t not in exp])
 
@@ -318,10 +289,13 @@ def verify(
     glossary: Optional[dict] = None,
     require_complete: bool = True,
     extra_literals: Sequence[str] = (),
-    banned_terms: Sequence[str] = (),
+    task: Optional[ModuleType] = None,
 ) -> VerificationReport:
-    expected = expected_values(artefact)
-    words = expected_words(artefact)
+    """`task`: the module narrative.task.load_task returns for the config, None
+    for top tagging."""
+    expected = expected_values(artefact, task)
+    words = expected_words(artefact, task=task)
+    aliases = getattr(task, "WORD_ALIASES", {})
     violations: List[Violation] = []
 
     # 1. Well-formed tags, and the values they carry.
@@ -350,7 +324,7 @@ def verify(
     # number says — the failure the numeric checks cannot see.
     for match in WORD_RE.finditer(narrative):
         tag, word = match.group(1), match.group(2).lower()
-        word = WORD_ALIASES.get(tag, {}).get(word, word)
+        word = aliases.get(tag, {}).get(word, word)
         if tag not in words:
             if tag not in expected:
                 violations.append(
@@ -368,7 +342,7 @@ def verify(
             )
 
     # 2. Every artefact number actually used.
-    needed = required_tags(artefact)
+    needed = required_tags(artefact, task)
     lookup: Dict[str, object] = {**expected, **words}
     if require_complete:
         for tag in needed:
@@ -414,17 +388,9 @@ def verify(
                 snippet = snippet[:117] + "..."
             violations.append(Violation("untagged_number", f"bare digits in: {snippet!r}"))
 
-    # 5. Identity claims (anomaly detection). The detector never learns what the
-    # signal is, so the narrative may say how the jet differs from the
-    # background but not what produced it. Each term is a whole-word,
-    # case-insensitive regular expression; empty for top tagging.
-    for term in banned_terms:
-        for m in re.finditer(rf"(?<![A-Za-z0-9_])(?:{term})(?![A-Za-z0-9_])", narrative, re.I):
-            violations.append(Violation(
-                "identity_claim",
-                f"names {m.group(0)!r}: the detector does not know what produced the jet",
-            ))
-            break
+    # 5. The task's own checks, if any.
+    if task is not None and hasattr(task, "extra_checks"):
+        violations += task.extra_checks(narrative, artefact)
 
     return VerificationReport(
         ok=not violations,

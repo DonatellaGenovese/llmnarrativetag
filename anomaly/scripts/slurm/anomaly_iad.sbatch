@@ -3,7 +3,7 @@
 # five seeds at three signal fractions, on the frozen ParT latent and on the ten
 # observables. See TODO.md, "Anomaly detection".
 #
-#   cd ~/llmnarrativetag && sbatch scripts/slurm/anomaly_iad.sbatch
+#   cd ~/llmnarrativetag && sbatch anomaly/scripts/slurm/anomaly_iad.sbatch
 #   sbatch --export=ALL,SEEDS="0 1",FRACTIONS="0.10" scripts/slurm/anomaly_iad.sbatch   # a subset
 #
 # Writes anomaly/outputs/baselines/ and anomaly/outputs/seed<s>/ (scores per jet

@@ -39,6 +39,7 @@ from .artefact import ArtefactBuilder, REGIME_ABSTAIN, REGIME_CAVEAT, additivity
 from .generator import NarrativeGenerator, load_glossary
 from .llm_client import LLMClient
 from .stats import ReferenceStats
+from .task import load_task
 from .verifier import verify
 
 STATUS_OK = "ok"
@@ -100,18 +101,14 @@ class Orchestrator:
         # which are independent HTTP requests, run concurrently.
         self._build_lock = threading.Lock()
 
-        # `task: anomaly` selects the anomaly-detection artefact (IAD detector,
-        # rarity bands, gate on rarities); anything else is top tagging.
-        self.task = self.cfg.get("task", "top")
-        if self.task == "anomaly":
-            from .artefact_anomaly import AnomalyArtefactBuilder
-            self.builder = AnomalyArtefactBuilder(repo, self.cfg)
+        # Top tagging by default; a config may name a task module that brings
+        # its own artefact builder and checks (narrative.task).
+        self.task = load_task(self.cfg)
+        if self.task is not None and hasattr(self.task, "make_builder"):
+            self.builder = self.task.make_builder(repo, self.cfg)
         else:
             stats = ReferenceStats.load(repo / self.cfg["outputs"]["stats"])
             self.builder = ArtefactBuilder(repo / self.cfg["inputs"]["model"], stats, self.cfg)
-        # Words the narrative may not contain (anomaly detection: no particle,
-        # process or signal names). Empty for top tagging.
-        self.banned_terms = list((self.cfg.get("verifier") or {}).get("banned_terms") or [])
         self.glossary = load_glossary(
             repo / self.cfg["glossary"]["path"],
             require_reviewed=bool(self.cfg["glossary"]["require_reviewed"]),
@@ -196,7 +193,7 @@ class Orchestrator:
                 return out
 
             report = verify(completion.text, artefact, glossary=self.glossary,
-                            banned_terms=self.banned_terms)
+                            task=self.task)
             record = {
                 "attempt": attempt,
                 "kind": "refine" if refining else "generate",
@@ -216,7 +213,7 @@ class Orchestrator:
                 out["narrative"] = completion.text
                 return out
             last_text = completion.text
-            last_lines = feedback.failure_lines(report.violations)
+            last_lines = feedback.failure_lines(report.violations, task=self.task)
             feedback.update_history(history, last_lines)
 
         # As in PONTE, nothing is delivered when no attempt passes; every

@@ -1,9 +1,10 @@
 # Part 3 narrative pipeline — anomaly detection on TopLandscape.
 #
 # The same pipeline as narrative_top.yaml (generators, refinement loop,
-# verifier, reports); `task: anomaly` selects the AD artefact
-# (narrative/artefact_anomaly.py), whose abstention gate is anomaly/gate.py.
-task: anomaly
+# verifier, reports). `task` names the module that plugs anomaly detection into
+# it (narrative.task): the AD artefact (anomaly/narrative/artefact.py, whose
+# abstention gate is anomaly/gate.py), its tags and the identity check.
+task: anomaly.narrative.task
 dataset: TopLandscape-AD
 
 # The detector being explained: IAD on the frozen ParT latent, signal fraction
@@ -53,11 +54,11 @@ verifier:
     - "hadronic"
 
 glossary:
-  path: narrative/configs/glossary_anomaly.yaml
+  path: anomaly/configs/glossary_anomaly.yaml
   require_reviewed: true
 
 prompt:
-  path: narrative/prompts/prompt_anomaly.yaml
+  path: anomaly/prompts/prompt_anomaly.yaml
 
 # Same generation settings as narrative_top.yaml, so the two use cases differ
 # only in the artefact, the prompt and the glossary.

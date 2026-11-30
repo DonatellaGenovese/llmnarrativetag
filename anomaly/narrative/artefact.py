@@ -56,7 +56,7 @@ import numpy as np
 import pandas as pd
 
 from anomaly.gate import Gate, REGIME_ABSTAIN, REGIME_CAVEAT, REGIME_FULL  # noqa: F401
-from .stats import _grid, _pct_below
+from narrative.stats import _grid, _pct_below
 
 # Bands of the detector rarity (and of the surrogate's), in % of background
 # reference jets scoring higher. The edges are the narratives' working point
@@ -219,9 +219,9 @@ def main():
 
     import yaml
 
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--config", type=Path, default=repo / "narrative/configs/narrative_anomaly.yaml")
+    p.add_argument("--config", type=Path, default=repo / "anomaly/configs/narrative_anomaly.yaml")
     p.add_argument("--jet", type=int, default=0, help="Row index; prints one artefact")
     args = p.parse_args()
     cfg = yaml.safe_load(args.config.read_text())

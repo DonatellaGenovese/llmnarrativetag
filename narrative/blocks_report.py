@@ -31,6 +31,7 @@ from typing import Dict, List
 import yaml
 
 from .generator import load_glossary
+from .task import load_task
 from .verifier import verify
 
 # Filled from the config's `generators` (or --models) in main().
@@ -42,10 +43,9 @@ FAMILIES = {
     "NoBare": ("untagged_number",),
     "Read": ("wrong_reading",),
 }
-# Anomaly detection only (`verifier.banned_terms` in the config): no particle,
-# process or signal named. Added to FAMILIES in main() when the config has terms.
-IDENT_FAMILY = ("Ident", ("identity_claim",))
-BANNED: List[str] = []
+# The task module the config names (narrative.task), None for top tagging. Its
+# REPORT_FAMILIES are added to FAMILIES in main().
+TASK: list = [None]
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple:
@@ -95,7 +95,7 @@ def score_file(path: Path, glossary: dict, which: str = "final") -> Dict[int, di
             # provider's quota; counting it as a pass is worse. It is excluded,
             # and `n` in the report drops accordingly.
             continue
-        rep = verify(att["completion"]["text"], r["artefact"], glossary=glossary, banned_terms=BANNED)
+        rep = verify(att["completion"]["text"], r["artefact"], glossary=glossary, task=TASK[0])
         kinds = {v.kind for v in rep.violations}
         out[r["jet_id"]] = {f: not (kinds & set(ks)) for f, ks in FAMILIES.items()}
         out[r["jet_id"]]["TOTAL"] = rep.ok
@@ -115,7 +115,7 @@ def attempts_to_pass(path: Path, glossary: dict) -> Dict[int, int]:
         out[r["jet_id"]] = 0
         for k, att in enumerate(atts, start=1):
             if verify(att["completion"]["text"], r["artefact"], glossary=glossary,
-                      banned_terms=BANNED).ok:
+                      task=TASK[0]).ok:
                 out[r["jet_id"]] = k
                 break
     return out
@@ -143,9 +143,8 @@ def main() -> None:
 
     cfg = yaml.safe_load(args.config.read_text())
     MODELS[:] = args.models or [g["name"] for g in cfg["generators"]]
-    BANNED[:] = list((cfg.get("verifier") or {}).get("banned_terms") or [])
-    if BANNED:
-        FAMILIES[IDENT_FAMILY[0]] = IDENT_FAMILY[1]
+    TASK[0] = load_task(cfg)
+    FAMILIES.update(getattr(TASK[0], "REPORT_FAMILIES", {}))
     glossary = load_glossary(repo / cfg["glossary"]["path"], require_reviewed=True)
     run_dirs = args.runs or [repo / cfg["outputs"]["narratives"]]
 

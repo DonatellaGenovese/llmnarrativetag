@@ -4,8 +4,8 @@ Official protocol: fit on train, select on val, report on test.
 Clip thresholds and Ridge ratio percentiles are fit on train only.
 
 The target defaults to `t`. `--scores DIR --target score` fits the same three
-models to an external per-jet score instead, such as an anomaly detector's
-logit from anomaly.transfer, joined onto the feature tables on jet_id.
+models to an external per-jet score instead (another model's logit, say),
+joined onto the feature tables on jet_id.
 """
 
 from __future__ import annotations
@@ -201,7 +201,7 @@ def train_all(
     the feature table. With `scores_dir`, it comes instead from
     <scores_dir>/scores_<split>.parquet (jet_id, label, score), joined onto each
     table on jet_id, and `target` names a column of that file — normally
-    `score`. This is how the same surrogate is fit to an anomaly score.
+    `score`. This is how the same surrogate is fit to another model's score.
     """
     cfg = _load_yaml(config_path)
     obs: List[str] = list(cfg["observables"])
@@ -381,8 +381,8 @@ def main():
                    help="Column to fit: `t` (ParT, in the feature table) by default; "
                         "with --scores, a column of the scores files, normally `score`")
     p.add_argument("--scores", type=Path, default=None,
-                   help="Directory with scores_<split>.parquet (jet_id, label, score), e.g. "
-                        "anomaly/outputs/scores/iad_f0.01_latent; joined on jet_id")
+                   help="Directory with scores_<split>.parquet (jet_id, label, score), "
+                        "joined on jet_id")
     p.add_argument("--allow-in-sample", action="store_true",
                    help="Accept scores flagged in_fit (the scoring model was trained on them)")
     args = p.parse_args()

@@ -135,7 +135,7 @@ class ArtefactBuilder:
                 "name": name,
                 "value": round(value, self.r_value),
                 # + 0.0: no "-0.0", whose sign the narrator would read while the
-                # verifier counts it as >= 0 (as in artefact_anomaly).
+                # verifier counts it as >= 0.
                 "phi": round(float(phi[j]), self.r_phi) + 0.0,
             }
             if self.include_pct:

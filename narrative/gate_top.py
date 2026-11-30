@@ -7,21 +7,21 @@ full, 29% caveat, 21% abstain. It also abstains on jets both models are sure
 of: 48% of its abstentions have |t| >= 5, where t = 8 against g_hat = 5.5 is a
 2.5-logit residual between two confident, agreeing verdicts.
 
-This gate mirrors the anomaly-detection one (anomaly/gate.py):
+This gate:
 
   abstain   the surrogate takes the other decision: sign(g_hat) != sign(t).
             The phi would explain a decision the surrogate does not take.
   caveat    same decision, but the surrogate places the jet far from where the
             tagger does: |rank(t) - rank(g_hat)| > X percentile points, each
             ranked against its own predictions on the reference jets
-            (quantile matching, as eval_surrogates does for AD).
+            (quantile matching).
   full      otherwise.
 
 Ranks do not move when the logit scale stretches, so neither does the gate.
 X is calibrated on the reference (the official val split, which the
 surrogate is not fitted on; the narratives are written for test jets): the smallest
 candidate that keeps the caveat share of the non-abstained jets at or below
---target-caveat, 0.30 as for AD. A new teacher needs only a rerun of this.
+--target-caveat, 0.30 by default. A new teacher needs only a rerun of this.
 
     python -m narrative.gate_top                 # calibrate, write gate.json + gate_reference.npz
     python -m narrative.gate_top --target-caveat 0.25

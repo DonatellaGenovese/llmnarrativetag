@@ -328,7 +328,7 @@ refine: |
 # Appended to `task` when the abstention gate puts the jet in the caveat regime
 # (anomaly/gate.py): both the detector and the interpretable model flag the
 # jet, but their rarities differ by more than a factor ten and fall in
-# different bands (narrative.artefact_anomaly), so the explanation covers only
+# different bands (anomaly.narrative.artefact), so the explanation covers only
 # part of why the jet is this anomalous.
 caveat: |
 

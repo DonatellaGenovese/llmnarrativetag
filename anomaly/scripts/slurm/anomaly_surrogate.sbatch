@@ -2,9 +2,9 @@
 # AD experiments E2: Ridge / EBM / GBDT fit to the IAD logit, for every seed and
 # signal fraction of E1 (latent input), on val (half fits, half selects) and
 # reported on test; then the EBM's own seed variance on one detector. Needs the
-# outputs of scripts/slurm/anomaly_iad.sbatch. See TODO.md, "Anomaly detection".
+# outputs of anomaly/scripts/slurm/anomaly_iad.sbatch. See TODO.md, "Anomaly detection".
 #
-#   cd ~/llmnarrativetag && sbatch scripts/slurm/anomaly_surrogate.sbatch
+#   cd ~/llmnarrativetag && sbatch anomaly/scripts/slurm/anomaly_surrogate.sbatch
 #
 # Writes, per detector,
 #   anomaly/outputs/seed<s>/surrogate_inputs/iad_f<f>_latent/   the three tables

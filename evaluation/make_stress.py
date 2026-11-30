@@ -37,6 +37,7 @@ import yaml
 
 from evaluation.judge import load_from_runs
 from narrative.generator import load_glossary
+from narrative.task import load_task
 
 REPO = Path(__file__).resolve().parents[1]
 OUT = REPO / "evaluation/results/judge_stress"
@@ -101,12 +102,11 @@ def main() -> None:
     sel = json.loads((REPO / "evaluation/results/judge_test/selection.json").read_text())
     key = {}
     for uc, cfgp in (("top", "narrative/configs/narrative_top.yaml"),
-                     ("ad", "narrative/configs/narrative_anomaly.yaml")):
+                     ("ad", "anomaly/configs/narrative_anomaly.yaml")):
         cfg = yaml.safe_load((REPO / cfgp).read_text())
         gl = load_glossary(REPO / cfg["glossary"]["path"], require_reviewed=True)
-        banned = tuple((cfg.get("verifier") or {}).get("banned_terms") or ())
         meta = load_from_runs(REPO / cfg["outputs"]["narratives"], "pilot100", MODELS, True, gl,
-                              banned_terms=banned)
+                              task=load_task(cfg))
         arte = {}
         for m in MODELS:
             for line in (REPO / cfg["outputs"]["narratives"] / f"pilot100_{m}.jsonl").read_text().splitlines():

@@ -52,7 +52,7 @@ def load_network_module(path: str):
 
 def main() -> None:
     here = Path(__file__).resolve().parent
-    repo = here.parent
+    repo = here.parents[1]
     os.chdir(repo / "particle_transformer")
 
     p = argparse.ArgumentParser(description=__doc__,

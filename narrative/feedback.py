@@ -11,13 +11,15 @@ correct text is, so each line says what was wrong and what to write instead.
     FAITHFULNESS   wrong_value, wrong_reading, unknown_tag
     COMPLETENESS   missing_tag
     FORMAT         malformed_tag, untagged_number   (the tag contract)
-    IDENTITY       identity_claim                    (anomaly detection only)
+
+A task module (narrative.task) adds lines for its own checks through `FEEDBACK`.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Iterable, List, Sequence
+from types import ModuleType
+from typing import Iterable, List, Optional, Sequence
 
 from .verifier import Violation
 
@@ -28,11 +30,14 @@ CATEGORY = {
     "missing_tag": "COMPLETENESS",
     "malformed_tag": "FORMAT",
     "untagged_number": "FORMAT",
-    "identity_claim": "IDENTITY",
 }
 
 
-def _line(v: Violation) -> str:
+def _line(v: Violation, task: Optional[ModuleType] = None) -> str:
+    extra = getattr(task, "FEEDBACK", {})
+    if v.kind in extra:
+        cat, fix = extra[v.kind]
+        return f"{cat} ERROR: {v.detail}" + (f" — {fix}" if fix else "")
     cat = CATEGORY.get(v.kind, "VERIFICATION")
     if v.kind == "wrong_value":
         fix = f"write [{v.tag}]{_num(v.expected)}[/{v.tag}]"
@@ -49,10 +54,6 @@ def _line(v: Violation) -> str:
     elif v.kind == "untagged_number":
         fix = ("every number must sit inside its tag; drop a number that has no tag, "
                "and write names without loose digits")
-    elif v.kind == "identity_claim":
-        fix = ("describe how the jet differs from the background reference without naming "
-               "any particle, process or signal; do not use that word at all, even in its "
-               "everyday sense")
     else:
         fix = ""
     return f"{cat} ERROR: {v.detail}" + (f" — {fix}" if fix else "")
@@ -65,11 +66,12 @@ def _num(x) -> str:
     return str(x)
 
 
-def failure_lines(violations: Sequence[Violation]) -> List[str]:
+def failure_lines(violations: Sequence[Violation],
+                  task: Optional[ModuleType] = None) -> List[str]:
     """One correction line per violation, in the verifier's order, no repeats."""
     out: List[str] = []
     for v in violations:
-        line = _line(v)
+        line = _line(v, task)
         if line not in out:
             out.append(line)
     return out

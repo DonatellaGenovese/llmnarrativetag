@@ -4,7 +4,7 @@ A random sample of the test set would not do: at the 10% working point the
 detector flags about half of the test jets (the test set is half top), nearly
 all of them true tops, so near-threshold jets and false alarms would be a
 handful. Instead, the sample is drawn per band of the detector rarity
-(narrative.artefact_anomaly.DETECTOR_BANDS), and within each band half from
+(anomaly.narrative.artefact.DETECTOR_BANDS), and within each band half from
 true top jets and half from true QCD jets where both exist, so that the
 explanations of false alarms (QCD flagged) and of missed tops (top not flagged)
 are numerous enough to study.
@@ -18,8 +18,8 @@ Jets with a missing observable are excluded (the artefact cannot report them).
 The abstention gate is applied later, by the orchestrator, so part of the
 sample (~10-15%) ends up abstained, as in top tagging.
 
-    python -m narrative.select_anomaly_jets
-    python -m narrative.select_anomaly_jets --out narrative/outputs/anomaly/narratives/ad100_jets.json
+    python -m anomaly.narrative.select_jets
+    python -m anomaly.narrative.select_jets --out narrative/outputs/anomaly/narratives/ad100_jets.json
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ import pandas as pd
 import yaml
 
 from anomaly.gate import Gate, rarity
-from .artefact_anomaly import detector_band
+from .artefact import detector_band
 
 # Jets per band (sum 100): ~70 flagged across the three anomalous bands, ~30
 # background-like, most of them near the working point.
@@ -42,9 +42,9 @@ LABELS = {0: "top", 1: "qcd"}       # the feature tables' convention
 
 
 def main() -> None:
-    repo = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[2]
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", type=Path, default=repo / "narrative/configs/narrative_anomaly.yaml")
+    p.add_argument("--config", type=Path, default=repo / "anomaly/configs/narrative_anomaly.yaml")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--out", type=Path, default=None)
     a = p.parse_args()
