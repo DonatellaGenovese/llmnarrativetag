@@ -50,6 +50,3 @@ evaluation/.judges.lock
 
 # OS
 .DS_Store
-
-# Anomaly: cached class tokens, trained classifiers and per-jet scores.
-anomaly/outputs/

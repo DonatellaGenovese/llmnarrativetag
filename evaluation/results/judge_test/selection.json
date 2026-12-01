@@ -52,59 +52,5 @@
    230438,
    297277
   ]
- },
- "ad": {
-  "jets": [
-   126208,
-   383500,
-   13865,
-   202690,
-   106885,
-   355460,
-   324110
-  ],
-  "cells": {
-   "126208": "top flagged",
-   "383500": "top flagged",
-   "13865": "QCD false alarm",
-   "202690": "QCD false alarm",
-   "106885": "QCD rejected",
-   "355460": "QCD rejected",
-   "324110": "top missed",
-   "59286": "top flagged",
-   "101963": "top flagged",
-   "113218": "top flagged",
-   "304668": "top flagged",
-   "32186": "QCD false alarm",
-   "175477": "QCD false alarm",
-   "296842": "QCD false alarm",
-   "347111": "QCD false alarm",
-   "226691": "QCD rejected",
-   "269937": "QCD rejected",
-   "383353": "QCD rejected",
-   "332818": "top missed",
-   "387797": "top missed"
-  },
-  "models": [
-   "gemini-3.5-flash",
-   "deepseek-flash",
-   "qwen3.8-27b"
-  ],
-  "block": "pilot100",
-  "extra_jets": [
-   59286,
-   101963,
-   113218,
-   304668,
-   32186,
-   175477,
-   296842,
-   347111,
-   226691,
-   269937,
-   383353,
-   332818,
-   387797
-  ]
  }
 }

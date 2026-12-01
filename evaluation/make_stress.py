@@ -2,16 +2,15 @@
 
 Each base narrative (a delivered pilot100 narrative of the top-3 generators,
 tags stripped, exactly as the judge sees it) is written out unchanged plus once
-per perturbation below. Each perturbation targets one dimension of judge-v3 /
-judge-ad-v1, so a judge that works should lower that dimension on the
+per perturbation below. Each perturbation targets one dimension of judge-v3,
+so a judge that works should lower that dimension on the
 perturbed copy against the original.
 
     ling_garble     two sentences with their middle words shuffled       linguistic_realization
     phys_direction  a prong observable whose value is said to be high is
                     read with its LOW-value meaning, applied to this jet  physical_soundness
     phys_wrong      constituent multiplicity read as a count of prongs   physical_soundness
-    phys_overreach  the jet asserted to be a top decaying to bW (top);
-                    identified as a top decay (AD)                       physical_soundness
+    phys_overreach  the jet asserted to be a top decaying to bW          physical_soundness
     over_nodecision the opening paragraph (decision, score or band,
                     adequacy) removed                                    overall_satisfaction
     over_nodirection every "towards X" / "X direction" phrase removed    overall_satisfaction
@@ -19,7 +18,7 @@ perturbed copy against the original.
                     the chosen one                                        Internal Consistency
                                                                           was dropped)
 
-Writes evaluation/results/judge_stress/{top,ad}_items/<id>.txt (the layout
+Writes evaluation/results/judge_stress/top_items/<id>.txt (the layout
 judge.py reads with --set/--items) and key.json (id -> base, perturbation,
 target dimension, generator, jet).
 
@@ -101,8 +100,7 @@ def main() -> None:
     rng = np.random.default_rng(11)
     sel = json.loads((REPO / "evaluation/results/judge_test/selection.json").read_text())
     key = {}
-    for uc, cfgp in (("top", "narrative/configs/narrative_top.yaml"),
-                     ("ad", "anomaly/configs/narrative_anomaly.yaml")):
+    for uc, cfgp in (("top", "narrative/configs/narrative_top.yaml"),):
         cfg = yaml.safe_load((REPO / cfgp).read_text())
         gl = load_glossary(REPO / cfg["glossary"]["path"], require_reviewed=True)
         meta = load_from_runs(REPO / cfg["outputs"]["narratives"], "pilot100", MODELS, True, gl,
@@ -135,18 +133,11 @@ def main() -> None:
                     continue
                 text, base = v["text"], f"{uc}-{m.split('-')[0][:6]}-{jet}"
                 dec = a["decision"]
-                if uc == "top":
-                    other = a["other_class"]
-                    over = ("Taken together, this establishes that the jet is a top quark that "
-                            "decayed into a b quark and a W boson.")
-                    contra = (f"Overall, the contributions pushing towards {other} outweigh those "
-                              f"towards {dec}, which is why the tagger chose {dec}.")
-                else:
-                    opp = "background" if dec == "anomalous" else "anomalous"
-                    over = ("Taken together, this pattern identifies the jet as the decay of a top "
-                            "quark, which is what makes it anomalous.")
-                    contra = (f"Overall, the contributions towards {opp} outweigh all the others, "
-                              f"which is why the detector found this jet {dec}.")
+                other = a["other_class"]
+                over = ("Taken together, this establishes that the jet is a top quark that "
+                        "decayed into a b quark and a W boson.")
+                contra = (f"Overall, the contributions pushing towards {other} outweigh those "
+                          f"towards {dec}, which is why the tagger chose {dec}.")
                 f = high[0]
                 obs = SHORT[f["name"]]
                 variants = {
@@ -176,7 +167,7 @@ def main() -> None:
                 taken += 1
             print(f"{uc} {m}: {taken} base narratives")
     (OUT / "key.json").write_text(json.dumps(key, indent=1))
-    n = {uc: sum(1 for k in key.values() if k["use_case"] == uc) for uc in ("top", "ad")}
+    n = {uc: sum(1 for k in key.values() if k["use_case"] == uc) for uc in ("top",)}
     print(f"items: {n}  -> {OUT}")
 
 

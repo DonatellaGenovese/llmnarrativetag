@@ -23,8 +23,8 @@ artefact:
     # 0.0, which reads as "no jet lies further out" and is false.
     pct: 2
 
-# Abstention gate on decisions and ranks (narrative/gate_top.py, 2026-11-13),
-# the same scheme as anomaly/gate.py: abstain when the surrogate takes the
+# Abstention gate on decisions and ranks (narrative/gate_top.py, 2026-11-13):
+# abstain when the surrogate takes the
 # other decision, caveat when it agrees but ranks the jet more than X
 # percentile points away from the tagger, X calibrated on val
 # (`python -m narrative.gate_top`). Independent of the teacher's logit scale.

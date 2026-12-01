@@ -1,4 +1,4 @@
-"""Summary of the judge test (judge-v3 / judge-ad-v1, 42 narratives, top-3 generators).
+"""Summary of the judge test (judge-v3, top tagging, top-3 generators).
 
     python evaluation/results/judge_test/analyze.py
 """
@@ -11,7 +11,7 @@ DIMS = ["linguistic_realization", "physical_soundness", "overall_satisfaction"]
 JUDGES = ["zai-glm-5-3", "mistral-large-4", "muse-spark-1.3"]
 sel = json.loads((D / "selection.json").read_text())
 
-for uc in ("top", "ad"):
+for uc in ("top",):
     print(f"\n==================== {uc.upper()} ====================")
     scored = {}
     for j in JUDGES:

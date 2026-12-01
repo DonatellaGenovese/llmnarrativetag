@@ -3,7 +3,7 @@ known defect is injected into a good narrative?
 
     python evaluation/results/judge_stress/analyze_stress.py
 
-For each judge and perturbation, over the base narratives of both use cases:
+For each judge and perturbation, over the base narratives:
   detected   share of bases where the targeted dimension scores LOWER on the
              perturbed copy than on the original
   drop       mean score drop of the targeted dimension
@@ -25,7 +25,7 @@ KINDS = ["ling_garble", "phys_direction", "phys_wrong", "phys_overreach",
 
 for j in JUDGES:
     scores = {}
-    for uc in ("top", "ad"):
+    for uc in ("top",):
         f = D / f"stress_{uc}_{j}.jsonl"
         if not f.exists():
             continue
