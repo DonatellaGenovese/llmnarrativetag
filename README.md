@@ -97,7 +97,7 @@ sbatch --export=ALL,MODEL=qwen3.8-27b,BLOCK=<block>,JETS=<jets_file> \
 python -m narrative.blocks_report --blocks v17 --attempt first
 ```
 
-The system abstains when the surrogate takes the other decision. It narrates with a caveat when the surrogate agrees but places the jet far from where the classifier does, more than X percentile points apart in rank, with X calibrated on val. Everything else is narrated in full.
+The system abstains when the surrogate takes the other decision. It narrates with a caveat when the surrogate agrees but places the jet far from where the classifier does, more than X percentile points apart in rank. X is calibrated on val as the empirical quantile of that rank difference, over the jets on which the two agree, that leaves 20 % of the narrated jets with a caveat; it is applied unchanged to test. Everything else is narrated in full. `python -m narrative.gate_sensitivity` shows the effect of other targets.
 
 The jet sample is stratified by decision × correctness, so that the tagger's mistakes are represented. The truth label is used only for the design and the analysis: no artefact carries it.
 
@@ -147,7 +147,7 @@ python -m evaluation.agreement                 # human and judge agreement, --la
 | GPT-OSS 120B | 0.07 | 0.78 | 2.18 |
 | Qwen3.8 27B | 0.45 | 0.84 | 1.61 |
 
-Since v17 the top-tagging gate works on decisions and ranks (`narrative/gate_top.py`). On test it narrates 68 % of jets in full and 26 % with a caveat, and withholds 6 %. The residual gate it replaces withheld 21 %, almost half of them jets on which tagger and surrogate were both confident and agreed.
+Since v17 the top-tagging gate works on decisions and ranks (`narrative/gate_top.py`). On test it narrates 75 % of jets in full and 19 % with a caveat, and withholds 6 %. The residual gate it replaces withheld 21 %, almost half of them jets on which tagger and surrogate were both confident and agreed.
 
 ## Citation
 
