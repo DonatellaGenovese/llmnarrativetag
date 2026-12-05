@@ -193,6 +193,7 @@ class ArtefactBuilder:
             "g_hat": round(g, 4),
             "model": self.model_path,
             "stats_source": self.stats.source,
+            "stats_split": self.stats.split,
             "top_k": self.top_k,
             "include_pct": self.include_pct,
         }

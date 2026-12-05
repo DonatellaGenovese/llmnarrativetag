@@ -3,8 +3,15 @@ dataset: TopLandscape
 
 # Inputs produced by Part 2 (surrogate/).
 inputs:
+  # The jets the artefacts and narratives are built for.
   features: surrogate/outputs/top/features/features_test.parquet
   model: surrogate/outputs/top/models/ebm.joblib
+  # Reference split for every percentile in the artefact (score_pct, recon_pct,
+  # pct, rarity): the official validation split, frozen into outputs.stats by
+  # `python -m narrative.stats`. Until 2026-12-05 the reference was the test
+  # split (narrative/outputs/top/reference_stats/, used by v17 and pilot100).
+  reference: surrogate/outputs/top/features/features_val.parquet
+  reference_split: val
 
 artefact:
   # schema_version is derived from include_pct, not set here: 1 = no rarity
@@ -142,5 +149,5 @@ generators:
 # server is on the GPU node); scripts/run_generators.sh on the login node skips them.
 
 outputs:
-  stats: narrative/outputs/top/reference_stats
+  stats: narrative/outputs/top/reference_stats_val
   narratives: narrative/outputs/top/narratives

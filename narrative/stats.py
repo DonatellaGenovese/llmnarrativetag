@@ -1,8 +1,19 @@
 """Frozen reference statistics for the narrative artefact.
 
 Every "how does this jet compare" number in the artefact is a percentile over
-the test set. Recomputing those per jet would mean a full scan of ~400k rows
-per narrative, so they are computed once here and stored as quantile grids.
+a reference split: the official validation split (`inputs.reference` in the
+config), never the test jets the narratives are written for. The surrogate is
+not fitted on it. Recomputing those percentiles per jet would mean a full scan
+of ~400k rows per narrative, so they are computed once here, stored as
+quantile grids, and used unchanged for every test artefact:
+
+    score_pct  |t_clip| among reference jets the tagger put in the same class
+    recon_pct  |t_clip - g_hat| over all reference jets (inverted: high = close)
+    pct/rarity each observable among reference jets the tagger put in the
+               other class
+
+Until 2026-12-05 the reference was the test split itself
+(narrative/outputs/top/reference_stats/, kept for the earlier runs).
 
 A grid holds the distribution's quantiles at N_GRID evenly spaced levels, which
 resolves a percentile to 100/N_GRID. Grids are a few tens of kB each instead of
@@ -60,6 +71,7 @@ class ReferenceStats:
     resid_grid: np.ndarray
     obs_grid: Dict[str, np.ndarray]
     source: str
+    split: str = "unknown"
 
     # -- lookups -----------------------------------------------------------
 
@@ -100,6 +112,7 @@ class ReferenceStats:
             "score_median": self.score_median,
             "n_grid": N_GRID,
             "source": self.source,
+            "split": self.split,
         }
         (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
         return out_dir
@@ -125,6 +138,8 @@ class ReferenceStats:
             resid_grid=z["resid"],
             obs_grid=obs_grid,
             source=meta["source"],
+            # Stats written before 2026-12-05 carry no split: they were test.
+            split=meta.get("split", "test"),
         )
 
 
@@ -137,6 +152,7 @@ def build_stats(
     features_parquet: Path,
     model_joblib: Path,
     obs: Sequence[str] | None = None,
+    split: str = "val",
 ) -> ReferenceStats:
     bundle = joblib.load(model_joblib)
     ebm, obs_cols, clip = bundle["ebm"], list(bundle["obs"]), dict(bundle["clip"])
@@ -176,7 +192,24 @@ def build_stats(
         resid_grid=_grid(np.abs(resid)),
         obs_grid=obs_grid,
         source=str(features_parquet),
+        split=split,
     )
+
+
+def reference_dataset(cfg: dict, repo: Path) -> Path:
+    """The reference split the stats are built on: `inputs.reference`.
+
+    Refuses a config without it, and one where it is the same file as
+    `inputs.features`, the jets the artefacts are built for: percentiles of a
+    test jet must not be computed against the test jets themselves."""
+    inputs = cfg["inputs"]
+    if not inputs.get("reference"):
+        raise ValueError("config has no inputs.reference: the split the reference "
+                         "statistics are built on (the validation features)")
+    ref = repo / inputs["reference"]
+    if ref.resolve() == (repo / inputs["features"]).resolve():
+        raise ValueError(f"inputs.reference is the narrated split itself ({inputs['features']})")
+    return ref
 
 
 def main():
@@ -187,11 +220,13 @@ def main():
 
     cfg = yaml.safe_load(args.config.read_text())
     stats = build_stats(
-        repo / cfg["inputs"]["features"],
+        reference_dataset(cfg, repo),
         repo / cfg["inputs"]["model"],
+        split=str(cfg["inputs"].get("reference_split", "val")),
     )
     out = stats.save(repo / cfg["outputs"]["stats"])
 
+    print(f"reference: {stats.source} ({stats.split})")
     print(f"n = {stats.n}  ({', '.join(f'{k}={v}' for k, v in stats.n_by_class.items())})")
     print(f"intercept = {stats.intercept:+.6f}")
     print("median |score|: " + ", ".join(f"{k}={v:.3f}" for k, v in stats.score_median.items()))

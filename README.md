@@ -81,7 +81,7 @@ The config `narrative/configs/narrative_top.yaml` names the inputs, prompt, glos
 
 ```bash
 # Once per surrogate fit
-python -m narrative.stats                      # reference percentiles
+python -m narrative.stats                      # reference percentiles, frozen from the val split
 python -m narrative.gate_top                   # abstention gate, calibrated on val
 python -m narrative.artefact --validate 3000   # offline check, no API key needed
 
@@ -96,6 +96,8 @@ sbatch --export=ALL,MODEL=qwen3.8-27b,BLOCK=<block>,JETS=<jets_file> \
 # Pass rates, after the first attempt and after refinement
 python -m narrative.blocks_report --blocks v17 --attempt first
 ```
+
+Every percentile in an artefact (the tagger's score, the reconstruction, each observable's position and rarity within the other class) is read against distributions built once on the validation split (`inputs.reference`) and frozen; the test jets being explained are never their own reference.
 
 The system abstains when the surrogate takes the other decision. It narrates with a caveat when the surrogate agrees but places the jet far from where the classifier does, more than X percentile points apart in rank. X is calibrated on val as the empirical quantile of that rank difference, over the jets on which the two agree, that leaves 20 % of the narrated jets with a caveat; it is applied unchanged to test. Everything else is narrated in full. `python -m narrative.gate_sensitivity` shows the effect of other targets.
 
