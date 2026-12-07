@@ -1,0 +1,26 @@
+{
+  "jet_id": 134133,
+  "test_row": 134133,
+  "split": "test",
+  "truth": "top",
+  "teacher_logit_t": 4.9916,
+  "teacher_logit_clipped": false,
+  "surrogate_score_g_hat": 3.9573,
+  "rank_t": 76.49,
+  "rank_g": 70.619,
+  "rank_diff_pct_points": 5.871,
+  "caveat_threshold_pct_points": 9.399775185546366,
+  "regime": "full",
+  "residual_t_clip_minus_g_hat": 1.0344,
+  "additivity": {
+    "intercept_plus_sum_phi": 3.96,
+    "score_reconstructed": 3.96,
+    "error": 0.0,
+    "rounding_bound": 0.06
+  },
+  "reference_stats_source": "/leonardo/home/userexternal/dgenoves/llmnarrativetag/surrogate/outputs/top/features/features_val.parquet",
+  "reference_stats_split": "val",
+  "model": "/leonardo/home/userexternal/dgenoves/llmnarrativetag/surrogate/outputs/top/models/ebm.joblib",
+  "gate": "narrative/outputs/top/gate",
+  "config": "narrative/configs/narrative_top.yaml"
+}

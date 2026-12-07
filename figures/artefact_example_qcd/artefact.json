@@ -1,0 +1,93 @@
+{
+  "schema_version": 2,
+  "jet_id": 70940,
+  "decision": "qcd",
+  "other_class": "top",
+  "score_tagger": 7.29,
+  "score_pct": 53,
+  "score_reconstructed": 6.25,
+  "recon_pct": 48,
+  "intercept": 0.95,
+  "features": [
+    {
+      "i": "01",
+      "name": "m",
+      "value": 95.85,
+      "phi": 2.74,
+      "pct": 0.01,
+      "rarity": 0.01
+    },
+    {
+      "i": "02",
+      "name": "D2_double_b1",
+      "value": 2.96,
+      "phi": 1.05,
+      "pct": 99.81,
+      "rarity": 0.19
+    },
+    {
+      "i": "03",
+      "name": "N3_b1",
+      "value": 2.03,
+      "phi": 0.93,
+      "pct": 98.77,
+      "rarity": 1.23
+    },
+    {
+      "i": "04",
+      "name": "m_SD",
+      "value": 32.13,
+      "phi": 0.91,
+      "pct": 0.24,
+      "rarity": 0.24
+    },
+    {
+      "i": "05",
+      "name": "n_const",
+      "value": 48.0,
+      "phi": -0.69,
+      "pct": 35.05,
+      "rarity": 35.05
+    },
+    {
+      "i": "06",
+      "name": "C3_double_b1",
+      "value": 0.32,
+      "phi": 0.35,
+      "pct": 86.42,
+      "rarity": 13.58
+    },
+    {
+      "i": "07",
+      "name": "tau32",
+      "value": 0.68,
+      "phi": 0.3,
+      "pct": 82.71,
+      "rarity": 17.29
+    },
+    {
+      "i": "08",
+      "name": "C2_double_b1",
+      "value": 0.22,
+      "phi": -0.29,
+      "pct": 36.05,
+      "rarity": 36.05
+    },
+    {
+      "i": "09",
+      "name": "tau21",
+      "value": 0.52,
+      "phi": -0.12,
+      "pct": 52.73,
+      "rarity": 47.27
+    },
+    {
+      "i": "10",
+      "name": "pT",
+      "value": 573.05,
+      "phi": 0.11,
+      "pct": 27.48,
+      "rarity": 27.48
+    }
+  ]
+}

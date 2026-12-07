@@ -1,0 +1,17 @@
+{
+  "procedure": "pool       the `top_correct` stratum of the top500 sample (top500_jets.json):\n             test jets the tagger calls top and that are top. Taking it from\n             the sample means the final run will narrate the same jet, so the\n             paper can show its artefact and its narrative side by side.\n  filters    regime `full` (tagger and surrogate agree, no caveat);\n             every number finite;\n             among the five leading observables, at least one contribution\n             of each sign, and at least one rarity <= 10 (an unusual value)\n             and one > 10 (a typical one);\n             not an extreme case: score_pct and recon_pct within [25, 75]\n             (the tagger's confidence and the reconstruction are typical of\n             top decisions) and no rarity below 0.1;\n  choice     the candidate closest to the median on both, i.e. the smallest\n             |score_pct - 50| + |recon_pct - 50|; ties by jet_id.",
+  "pool": "top_correct stratum of narrative/outputs/top/narratives/top500_jets.json",
+  "pool_size": 150,
+  "candidates": 10,
+  "rejections_by_reason": {
+    "leading contributions all one sign": 65,
+    "score_pct or recon_pct outside [25, 75]": 110,
+    "leading rarities not diverse": 25,
+    "regime caveat": 46,
+    "a rarity below 0.1": 3,
+    "regime abstain": 6
+  },
+  "chosen_jet_id": 376269,
+  "chosen_score_pct": 54,
+  "chosen_recon_pct": 57
+}
