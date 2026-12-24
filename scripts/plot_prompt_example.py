@@ -50,7 +50,7 @@ from narrative.verifier import verify  # noqa: E402
 
 NUM, WORD = "#0072B2", "#D55E00"          # Okabe-Ito blue / vermillion, as the artefact figures
 INK, MUTED, FILL = "#1A1A1A", "#5A5A5A", "#F3F3F3"
-WORD_TAGS = re.compile(r"^(GQ|Q\d\d|S\d\d|D\d\d)$")
+WORD_TAGS = re.compile(r"^(DEC|GQ|Q\d\d|S\d\d|D\d\d)$")
 TAG = re.compile(r"\[([A-Z]+\d*)\](.*?)\[/\1\]")
 ELL = "…"
 
@@ -133,11 +133,14 @@ def load(run: Path, artefact_path: Path, cfg_path: Path):
         raise SystemExit("the narrated artefact differs from the exported example artefact")
     cfg = yaml.safe_load(cfg_path.read_text())
     gpath = REPO / cfg["glossary"]["path"]
-    gen = NarrativeGenerator(REPO / cfg["prompt"]["path"],
+    prompt = REPO / cfg["prompt"]["path"]
+    if rec["prompt_id"] == "top-v17":
+        prompt = REPO / "narrative/prompts/prompt_top_v17.yaml"
+    gen = NarrativeGenerator(prompt,
                              load_glossary(gpath, require_reviewed=bool(cfg["glossary"]["require_reviewed"])), None)
     if gen.prompt_id != rec["prompt_id"] or gen.prompt_hash(art) != rec["prompt_hash"]:
         raise SystemExit("the repository's prompt and glossary do not reproduce the prompt of the run")
-    rep = verify(rec["narrative"], art, glossary=yaml.safe_load(gpath.read_text()))
+    rep = verify(rec["narrative"], art, glossary=gen.glossary, prompt_id=rec["prompt_id"])
     if not rep.ok:
         raise SystemExit(f"the narrative does not pass verification: {rep}")
     return rec, art, gen.render(art), rep

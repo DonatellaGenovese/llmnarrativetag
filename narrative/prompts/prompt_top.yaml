@@ -4,7 +4,8 @@
 #
 # top-v17 (2026-11-13): band-edge rule reworded ("takes the word above it"
 # could be read as the higher band). Nothing else changed; v17 ran top-v16.
-id: top-v17
+# top-v18 requires the assigned class in [DEC].
+id: top-v18
 
 system: |
   You are an expert XAI (Explainable AI) Interpreter and Data Narrator. Your
@@ -67,7 +68,7 @@ task: |
 
   Write a short narrative covering, in this order:
 
-  1. The tagger's decision, its score, and where that score sits among
+  1. The tagger's decision in [DEC], its score, and where that score sits among
      jets assigned to the same class.
   2. The score the decomposition reproduces, and, with [GQ], whether this jet
      is reconstructed better or worse than most.
@@ -86,6 +87,7 @@ task: |
   Every number from the artefact MUST be wrapped in a tag, which wraps ONLY the
   number:
 
+    [DEC]word[/DEC]            decision
     [Z]number[/Z]              score_tagger
     [ZP]number[/ZP]            score_pct
     [G]number[/G]              score_reconstructed
@@ -105,9 +107,13 @@ task: |
   `10` uses [V10], [I10], [R10]. Never write [V4] for `i` 04, and never close
   [I10] as [/I0].
 
-  Four tags carry a word rather than a number. Each word is fixed by a rule
-  applied to a number you were given, not by a judgement of your own, and must
-  be written lower case with no synonym and no qualifier.
+  When stating the class assigned by the tagger, copy `decision` exactly as
+  [DEC]top[/DEC] or [DEC]qcd[/DEC]. This tag is required. Use [D<i>] for
+  contribution directions and leave class names in physical descriptions
+  untagged.
+
+  The other four word tags follow the numerical rules below. Write each
+  word in lower case with no synonym and no qualifier.
 
   Each band below includes its upper edge: a value exactly on an edge belongs
   to the band that ends there (a `rarity` of exactly 2 is extreme, a `pct` of
@@ -153,10 +159,8 @@ task: |
 
   A field name is never a tag. The tags above are the complete list: writing
   [decision]qcd[/decision], [other_class]top[/other_class] or [pct]7.7[/pct] is
-  a violation. Field names belong in the prose as ordinary words, if at all. The tags listed in this section
-  are the only tags of any kind. A class name in ordinary prose is not tagged:
-  write "the tagger assigned this jet to the qcd class", never
-  "[decision]qcd[/decision]". An observable's
+  a violation. For a jet assigned to qcd, write "the tagger assigned this
+  jet to the [DEC]qcd[/DEC] class". An observable's
   name is ordinary text: write tau32, never [name4] and never [tau32]. Its `i`
   is never written on its own either — it selects the tag, it is not a quantity.
 
@@ -165,7 +169,7 @@ task: |
   what it means, and do not restate the numeric parameters from its definition.
 
   Square brackets are reserved for tags. Every tag encloses a number, except
-  [Q<i>], [S<i>], [D<i>] and [GQ], which enclose one word each. Never put an observable's name,
+  [DEC], [Q<i>], [S<i>], [D<i>] and [GQ], which enclose one word each. Never put an observable's name,
   or anything else, inside square brackets: write names as plain text.
   `[pT]` is a violation; pT is correct.
 

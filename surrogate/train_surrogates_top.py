@@ -24,6 +24,8 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
+from surrogate.preprocessing import impute_observables
+
 try:
     from interpret.glassbox import ExplainableBoostingRegressor
 except ImportError as e:  # pragma: no cover
@@ -99,21 +101,10 @@ def prepare_raw_X(
     cols: Sequence[str],
     medians: Dict[str, float] | None = None,
 ) -> Tuple[np.ndarray, Dict[str, float]]:
-    X = df[list(cols)].to_numpy(dtype=np.float64).copy()
     if medians is None:
-        medians = {}
-        for i, c in enumerate(cols):
-            col = X[:, i]
-            med = float(np.nanmedian(col))
-            medians[c] = med
-            col[~np.isfinite(col)] = med
-            X[:, i] = col
-        return X, medians
-    for i, c in enumerate(cols):
-        col = X[:, i]
-        col[~np.isfinite(col)] = medians[c]
-        X[:, i] = col
-    return X, medians
+        medians = {c: float(np.nanmedian(df[c].to_numpy(dtype=np.float64, na_value=np.nan)))
+                   for c in cols}
+    return impute_observables(df, cols, medians).to_numpy(), medians
 
 
 def stratified_r2(y_true: np.ndarray, y_pred: np.ndarray, by: np.ndarray, n_bins: int = 5) -> Dict[str, float]:

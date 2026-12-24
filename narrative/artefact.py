@@ -29,6 +29,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from surrogate.preprocessing import impute_observables
+
 from .stats import ReferenceStats
 
 # Regimes of the abstention gate, by |r| = |t_clip - g_hat|.
@@ -48,6 +50,7 @@ class ArtefactBuilder:
     ):
         bundle = joblib.load(model_joblib)
         self.ebm = bundle["ebm"]
+        self.raw_medians = bundle["raw_medians"]
         self.obs: List[str] = list(bundle["obs"])
         self.clip: Dict[str, float] = dict(bundle["clip"])
         self.intercept = float(self.ebm.intercept_)
@@ -104,7 +107,7 @@ class ArtefactBuilder:
     def build(self, df: pd.DataFrame, index: int) -> dict:
         """Artefact plus provenance for a single row of a feature table."""
         row = df.iloc[[index]]
-        x = row[self.obs]
+        x = impute_observables(row, self.obs, self.raw_medians)
 
         t = float(row["t"].iloc[0])
         t_clip = float(np.clip(t, self.clip["t_clip_lo"], self.clip["t_clip_hi"]))
@@ -122,7 +125,7 @@ class ArtefactBuilder:
         features = []
         for position, j in enumerate(shown, start=1):
             name = self.obs[j]
-            value = float(row[name].iloc[0])
+            value = float(x[name].iloc[0])
             entry = {
                 # Tags key off `i`, not `name`: closing a tag named after a
                 # 14-character observable is where narrators slip most often,
@@ -197,6 +200,10 @@ class ArtefactBuilder:
             "top_k": self.top_k,
             "include_pct": self.include_pct,
         }
+        imputed = [name for name in self.obs
+                   if pd.isna(row[name].iat[0]) or not np.isfinite(row[name].iat[0])]
+        if imputed:
+            meta["imputed_observables"] = imputed
         return {"artefact": artefact, "meta": meta}
 
     def build_many(self, df: pd.DataFrame, indices: Sequence[int]) -> List[dict]:

@@ -14,7 +14,7 @@ Jets from [TopLandscape](https://zenodo.org/record/2603256): hadronically decayi
 
 The classifier explained is the [Particle Transformer](https://arxiv.org/abs/2202.03772), pretrained on JetClass and fine-tuned on TopLandscape (seeds 42, 43 and 44; accuracy 0.9435 ± 0.0002, AUC 0.9876 ± 0.0001). The narratives explain seed 42.
 
-Five LLMs are benchmarked as narrators: Gemini 3.5 Flash, Gemini 3.5 Flash-Lite and DeepSeek Flash through their APIs, and GPT-OSS-120B and Qwen3.8-27B served with vLLM on our own GPUs. The LLM-as-a-judge protocol is being redesigned (see [LLM-as-a-judge](#llm-as-a-judge)).
+Five LLMs are benchmarked as narrators: Gemini 3.5 Flash, Gemini 3.5 Flash-Lite and DeepSeek Flash through their APIs, and GPT-OSS-120B and Qwen3.8-27B served with vLLM on our own GPUs. See [LLM-as-a-judge](#llm-as-a-judge) for the qualitative comparison.
 
 ## Getting Started
 
@@ -77,6 +77,12 @@ python -m surrogate.seed_variance              # ADO, and each gap's stability a
 
 The surrogate's decomposition of one jet becomes an artefact. The narrator must wrap every artefact-derived number and every threshold-governed word in a labelled tag. Checking a claim is then a regular expression and an equality test, with no second model in the loop.
 
+Starting with `top-v18`, the narrator must state the tagger's decision as
+`[DEC]top[/DEC]` or `[DEC]qcd[/DEC]`. The verifier compares each tagged class
+with the artefact. Contradictions in free prose still require qualitative
+review. Reports and judges use each record's prompt ID, so historical runs
+and the illustrated `top-v17` example retain their original tag requirements.
+
 The config `narrative/configs/narrative_top.yaml` names the inputs, prompt, glossary and generators.
 
 ```bash
@@ -100,17 +106,48 @@ sbatch --gres=gpu:1 --cpus-per-task=8 --mem=120G \
     --export=ALL,MODEL=qwen3.8-27b,BLOCK="$BLOCK",JETS="$JETS" \
     scripts/slurm/vllm_generate.sbatch
 
-# Pass rates, after the first attempt and after refinement
-python -m narrative.blocks_report --blocks "$BLOCK" --attempt first
+# Preview available results while jobs are running
+python -m narrative.blocks_report --blocks "$BLOCK" --attempt final
+
+# Paper tables after all jobs finish
+python -m narrative.blocks_report --blocks "$BLOCK" --attempt first --strict
+python -m narrative.blocks_report --blocks "$BLOCK" --attempt final --strict
 ```
+
+### Resuming interrupted generation
+
+Repeat the same command with the same block and sample. For vLLM, resubmit
+the same job configuration. The worker count can change. Each model keeps
+its own `<block>_<name>.jsonl.resume/` directory beside the final JSONL.
+Keep it with the output. The orchestrator saves each verified attempt there
+and checks the ordered sample, artefacts, prompt, generation settings and
+verifier before resuming. Use a fresh block for a different experiment.
+Existing JSONL files without a resume manifest are preserved and cannot be
+resumed automatically.
+
+A completed jet, an abstention and an exhausted verification budget are
+final. A technical error is recorded in `request_errors` and leaves the same
+attempt pending, including its seed and refinement history. If any requests
+remain unresolved, the command exits with an error. A request still in
+flight at interruption may need to be sent again. Only a complete run
+produces the final JSONL, with one record per jet in sample order.
+
+### Reference and sampling protocol
 
 Every percentile in an artefact (the tagger's score, the reconstruction, each observable's position and rarity within the other class) is read against distributions built once on the validation split (`inputs.reference`) and frozen; the test jets being explained are never their own reference.
 
 The system abstains when the surrogate takes the other decision. It narrates with a caveat when the surrogate agrees but places the jet far from where the classifier does, more than X percentile points apart in rank. X is calibrated on val as the empirical quantile of that rank difference, over the jets on which the two agree, that leaves 20 % of the narrated jets with a caveat; it is applied unchanged to test. Everything else is narrated in full. `python -m narrative.gate_sensitivity` shows the effect of other targets.
 
+EBM predictions and additive terms use the training medians stored in
+`ebm.joblib` for missing or non-finite observables. This also applies when
+calibrating the gate and computing reconstruction residuals. Observable
+percentiles use only finite measurements. Diagnostic artefacts list any
+replaced fields in `meta.imputed_observables`. Only jets with complete
+measurements are eligible for generation.
+
 The uniform500 benchmark draws 500 distinct test jets without replacement
 with NumPy's default_rng (seed 3). The only eligibility requirement is that
-all ten observables are present. Prior pilot membership, labels and model
+all ten observables are finite. Prior pilot membership, labels and model
 outputs do not affect selection. The gate runs after sampling. Abstentions
 stay in the sample and count towards coverage. Delivery rates use only the
 jets admitted by the gate. Truth labels stay in diagnostic metadata.
@@ -122,7 +159,26 @@ file for every new draw. Keep uniform500 reports separate from v17 and the
 stratified pilot100. The paper's example figures use the historical top500
 pool independently of benchmark membership.
 
-`blocks_report.py` re-verifies every narrative rather than trusting the verdict each run recorded, since a rate is only a rate if it comes from one contract. With `--attempt final` it also reports how many attempts each delivered narrative took.
+### Checking report completeness
+
+By default, `blocks_report.py` warns about incomplete runs on stderr. While
+a final JSONL is missing, it can read completed per-jet checkpoints. The
+automatic uniform reports from `scripts/run_generators.sh` are previews.
+Historical blocks without a uniform sample manifest remain available in
+this mode.
+
+For paper results use `--strict`. It requires the complete generator list
+and a final JSONL for each model. It checks row and jet IDs, decisions,
+regimes and the joint artefact digest against `<block>_jets.json`. It also
+checks the configured model and backend, rendered prompt hash, refinement
+version and attempt history. A mismatch stops the report before any table
+is printed. Pooled uniform blocks must have disjoint jets and matching
+reference fingerprints.
+
+Both views re-verify the generated text. An exhausted verification budget
+counts as a failure in the denominator. Abstentions are excluded. Resolved
+request errors do not consume attempts, and unresolved errors block strict
+reports. The final view includes the distribution of attempts to delivery.
 
 | `--backend` | protocol | credential |
 |---|---|---|
@@ -134,18 +190,69 @@ pool independently of benchmark membership.
 
 ## LLM-as-a-judge
 
-What verification cannot settle was scored 0 to 3 on three dimensions by Claude Sonnet 5 and, on a twenty-item subsample, by two human annotators. Both saw the narrative alone, without the artefact.
+The default [judge-v3 prompt](evaluation/judge_prompt_v3.yaml) scores Linguistic
+Realization, Physical Soundness and Overall Satisfaction on a 0–3 scale.
+The judges (GLM 5.3 and Muse Spark 1.3 by default) see only the final narrative
+with its tags removed. The [rubrics](evaluation/judge_rubrics.md) describe each score.
+
+First use the deterministic results to select three generators. No ranking is
+hardcoded. Without a selection the preview and runner use all configured generators.
 
 ```bash
-./run_judges.sh                                # scores a block, resumable
-python -m evaluation.judge_report              # scored CSVs into evaluation/results/
-python -m evaluation.judge_report --by-model   # mean per generator, --latex for the table body
-python -m evaluation.agreement                 # human and judge agreement, --latex
+python -m evaluation.judge --from-runs uniform500 --dry-run
+python -m evaluation.judge --from-runs uniform500 --models "$G1" "$G2" "$G3" --dry-run
+./run_judges.sh uniform500 "$G1" "$G2" "$G3"  # paid calls after selection
 ```
 
-`evaluation/annotation_set/` holds only what defines the set: the twenty items as handed out, and `KEY.csv`, the provenance the annotators never saw. Everything a run produced is in `evaluation/results/`.
+A jet enters the comparison only if every selected generator delivered a
+narrative that passes fresh verification. A first attempt counts if it was
+delivered immediately. An abstention or failure excludes that jet for everyone.
+Report delivery rates separately on all 471 eligible jets in the frozen 500.
+Use `--jets` for a subset of complete groups. Rerunning the same command resumes
+the judgments. Output filenames include the block, prompt version and a digest
+of the paired inputs and rubric.
 
-**This protocol is being redesigned.** On the v17 narratives the judges saturate: 87–100 % of their scores are 3, and narratives that fail verification score at most 0.22 points lower than those that pass. They also agree poorly with the annotators (κ_w 0.06–0.25), and none of them recovers any of the annotators' negatives. The redesign adds a physical-correctness criterion shared by judge and annotators, and tests pairwise comparison, anchored rubrics and binary checklists against the saturation.
+### Human annotation and agreement
+
+Use the same block and generator names as in the judge run. The offline preview
+prints the full JSONL path. Set `VOTES` to that path and `N_JETS` to the chosen
+number of common jets. When several selections exist for a block, using the
+explicit path identifies the right one.
+
+```bash
+DRY_RUN=1 ./run_judges.sh uniform500 "$G1" "$G2" "$G3"
+python -m evaluation.judge_report --input "$VOTES" --by-model
+SET=evaluation/annotations_uniform500
+python -m narrative.make_annotation_set --block uniform500 --models "$G1" "$G2" "$G3" \
+    --per-model "$N_JETS" --seed 11 --out "$SET"
+python -m evaluation.judge_report --input "$VOTES" --set "$SET"
+```
+
+The annotation script draws whole jets uniformly without replacement, then
+shuffles the texts. Omitting `--per-model` includes all common jets. If the
+judge run used `--jets`, repeat that option with the same IDs. The resulting
+set has one narrative per selected generator for each selected jet.
+
+Give each annotator **only** `items/`, `scoring_sheet.csv` and
+`judge_rubrics.md`. Keep `KEY.csv` and `results/` private. Save completed
+sheets as `$SET/results/annotator_1.csv`, `annotator_2.csv`, etc. Keep the IDs
+and column names unchanged. Each dimension takes an integer from 0 to 3.
+
+```bash
+python -m evaluation.agreement --set "$SET"
+```
+
+The report exports a separate column per judge and dimension. Agreement is
+computed for each judge separately. Both commands accept `--judge NAME`.
+Use `--rep N` on the report to select one repetition (default 0) and `--out`
+for a fresh report directory. With a custom directory, put the human sheets
+there too and pass it to `agreement --results`. Incomplete or mismatched
+inputs stop the comparison. A new export never overwrites existing CSVs.
+
+The original v16 set and results remain in `evaluation/annotation_set/` and
+`evaluation/results/`. Run `python -m evaluation.agreement` without arguments
+to reproduce that historical comparison. The v1 and v2 results retain Internal
+Consistency. The v3 reports use Physical Soundness.
 
 ## Results
 

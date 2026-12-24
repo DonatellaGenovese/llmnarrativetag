@@ -15,8 +15,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .artefact import load_builder
-
 REPO = Path(__file__).resolve().parents[1]
 TRUTH = {0: "top", 1: "qcd"}
 METHOD = "uniform_without_replacement"
@@ -24,11 +22,20 @@ METHOD = "uniform_without_replacement"
 
 def draw_rows(observables, n, seed):
     """Sample row positions independently of labels, scores and the gate."""
-    pool = np.flatnonzero(observables.notna().all(axis=1).to_numpy())
+    values = observables.to_numpy(dtype=np.float64, na_value=np.nan)
+    pool = np.flatnonzero(np.isfinite(values).all(axis=1))
     if not 0 < n <= len(pool):
         raise ValueError(f"requested {n} jets from {len(pool)} eligible rows")
     rows = np.random.default_rng(seed).choice(pool, size=n, replace=False)
     return sorted(rows.tolist()), len(pool)
+
+
+def artefacts_digest(ordered):
+    """Fingerprint (row, regime, artefact) triples in the frozen draw order."""
+    digest = hashlib.sha256()
+    for payload in ordered:
+        digest.update(json.dumps(payload, sort_keys=True, allow_nan=False).encode())
+    return digest.hexdigest()
 
 
 def make_sample(df, builder, n, seed):
@@ -38,14 +45,13 @@ def make_sample(df, builder, n, seed):
         raise ValueError("selected rows must identify distinct jets")
 
     diagnostics = []
-    digest = hashlib.sha256()
+    ordered = []
     for i in rows:
         record = builder.build(df, i)
         art = record["artefact"]
         regime = record["meta"]["regime"]
         # Fingerprint the actual inputs to generation, including abstentions.
-        payload = [i, regime, art]
-        digest.update(json.dumps(payload, sort_keys=True, allow_nan=False).encode())
+        ordered.append((i, regime, art))
         diagnostics.append(dict(row=i, jet_id=art["jet_id"], decision=art["decision"],
                                 truth=TRUTH[df["label"].iat[i]], regime=regime))
 
@@ -55,7 +61,7 @@ def make_sample(df, builder, n, seed):
         "method": METHOD, "seed": seed, "n": n, "n_rows": len(df),
         "eligibility": "All listed observables present", "observables": builder.obs,
         "n_eligible": eligible, "n_unique": int(ids.nunique()),
-        "jets": rows, "artefacts_sha256": digest.hexdigest(),
+        "jets": rows, "artefacts_sha256": artefacts_digest(ordered),
         "predictions": dict(Counter(d["decision"] for d in diagnostics)),
         "correct": correct, "incorrect": n - correct,
         "regimes_at_selection": {r: counts[r] for r in ("full", "caveat", "abstain")},
@@ -74,6 +80,8 @@ def reference_hashes(cfg):
 
 
 def main():
+    from .artefact import load_builder
+
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config", type=Path, default=REPO / "narrative/configs/narrative_top.yaml")
     p.add_argument("--n", type=int, default=500)

@@ -1,5 +1,4 @@
-# LLM-as-a-judge prompt, top tagging. DRAFT for review (2026-11-16), not used
-# by any run yet; judge-v2 (judge_prompt.yaml) stays as it was and runnable.
+# Default LLM-as-a-judge prompt for top tagging. Historical v2 is in judge_prompt.yaml.
 #
 # Same format and input as judge-v2: the narrative alone, tags stripped, no
 # artefact, no glossary; 0-3 anchored scale; reason first, score after.

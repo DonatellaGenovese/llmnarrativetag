@@ -51,6 +51,10 @@ class UniformSampleTest(unittest.TestCase):
         self.assertEqual(other["n_narratable"], 0)
         self.assertEqual(other["predictions"], {"qcd": 500})
 
+    def test_nonfinite_values_are_ineligible_before_imputation(self):
+        obs = pd.DataFrame({"m": [np.nan, np.inf, 100., -np.inf]})
+        self.assertEqual(draw_rows(obs, 1, 3), ([2], 1))
+
     def test_duplicate_ids_fail_before_assessment(self):
         builder = Mock(obs=["a", "b"])
         with self.assertRaisesRegex(ValueError, "distinct"):

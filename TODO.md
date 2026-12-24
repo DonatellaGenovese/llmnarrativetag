@@ -2,11 +2,10 @@
 
 Open work, by area. State as of 2026-11-08.
 
-## Evaluation: human and LLM-judge (to be redesigned)
+## Human evaluation and LLM judges
 
-The current judge protocol does not discriminate, and it cannot see whether a
-narrative is physically correct. Both have to change before the judge numbers
-are worth reporting.
+The historical v2 runs below motivated the move to judge-v3. Evaluate the
+new rubric against human ratings before interpreting judge scores.
 
 **What the v17 run showed** (first attempts, no new calls needed to reproduce:
 `evaluation/results/judgments_v17_first_*.jsonl`)
@@ -27,29 +26,16 @@ are worth reporting.
 
 **To do**
 
-- [ ] **Add a physical-correctness criterion.** Today the judge sees the
-      narrative alone, tags stripped, by design (the same material as the human
-      annotators), so it can judge fluency and self-consistency but not whether
-      the physics is right. Decide what "physically correct" means here, e.g.:
-      - the physical reading of each observable matches the glossary and the
-        direction of its contribution (e.g. low tau32 read as three-pronged,
-        pushing towards top);
-      - no physics claimed beyond the glossary (invented mechanisms, wrong
-        particle content, wrong mass scales);
-      - the overall story is consistent with what top and QCD jets are;
-      - coherence between the stated decision and the drivers cited.
-      And decide what the judge is given to check it: the artefact and the
-      glossary (then it is no longer the same input as the humans'), or the
-      narrative alone with a physics rubric.
-      **Decided 2026-11-13: the judge stays as it was, narrative alone, tags
-      stripped; no artefact or glossary.** Judges from now on: GLM 5.3,
-      Mistral Large 4, Muse Spark 1.3 (Sonnet dropped), on the top-3
-      generators only. Note: the v16 human items (annotation_set/items) DID
-      carry the artefact above the narrative; decide whether the new human
-      set gives the narrative alone, as the judge.
-- [ ] **Add the same criterion to the human annotation**, with a written rubric
-      and anchored examples, so human and judge measure the same thing. Needs
-      annotators with jet-physics background.
+- [x] Make [judge-v3](evaluation/judge_prompt_v3.yaml) the default, with Physical
+      Soundness alongside Linguistic Realization and Overall Satisfaction.
+      Keep v2 available explicitly. Judges see the final text with tags removed.
+- [x] Pair generators on jets with verified deliveries from every selected model.
+      Keep first-attempt comparisons in the deterministic reports.
+- [ ] Select the top three generators after reviewing the deterministic
+      results on uniform500. Preview their common jet count with `--dry-run`.
+- [x] Generate blinded text-only items and a matching judge-v3 scoring sheet.
+      Check the cohort, narrative texts and IDs before comparing ratings.
+- [x] Report votes separately by judge and repetition with the matching rubric.
 - [ ] **Fix the saturation of the existing dimensions.** Options to pilot, on
       the 20 human-annotated items first (GLM is near free on the Mistral plan):
       1. pairwise comparison: two narratives of the same jet from different
@@ -60,18 +46,9 @@ are worth reporting.
          contribution order? uses undefined terms? states the caveat when
          required? ...).
       Keep the one with the best human agreement and negative recall.
-- [ ] **Bump the judge prompt id** (`evaluation/judge_prompt.yaml`, now
-      `judge-v2`) for any of the above, and keep v2 runnable for comparison.
-- [ ] **Rebuild the annotation set on the new generation** (v17 or the larger
-      one): `narrative/make_annotation_set.py`, `evaluation/agreement.py` and
-      `evaluation/judge_report.py` still carry the v16 generator names.
-- [ ] **Decide the judge(s) and the budget** before rerunning. Sonnet 5 costs
-      ~$0.0115 per narrative here (~3.45k in, ~0.46k out); the Anthropic credit
-      ran out at 183 of 332 first attempts. Options: Sonnet on a subsample,
-      prompt caching on the fixed rubric, or GLM/Mistral if a redesigned
-      protocol makes them agree with the humans.
-- [ ] Judge the delivered narratives too (`--attempt final`), for the paired
-      before/after-refinement comparison; not run yet.
+- [ ] Decide the human sample size and prepare the paired set for the selected
+      generators. Collect independent ratings from jet-physics annotators.
+- [ ] Confirm the budget for GLM 5.3 and Muse Spark 1.3 before running the judges.
 
 ## Top tagging
 

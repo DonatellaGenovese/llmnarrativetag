@@ -2,12 +2,12 @@
 # Narrate one block of jets with every generator in the config's `generators`.
 #
 #   ./scripts/run_generators.sh BLOCK JETS_FILE [extra orchestrator args...]
-#   ./scripts/run_generators.sh v17 narrative/outputs/top/narratives/run100_jets.json
+#   ./scripts/run_generators.sh uniform500 narrative/outputs/top/narratives/uniform500_jets.json
 #
 # Writes narrative/outputs/top/narratives/<BLOCK>_<name>.jsonl, the names that
-# blocks_report and `judge.py --from-runs BLOCK` read back. A generator whose
-# file already holds one record per jet and no errors is skipped, so after an
-# interruption the same command resumes. API generators run on the login node
+# blocks_report and `judge.py --from-runs BLOCK` read back. The orchestrator validates
+# and resumes per-jet checkpoints when the same command is repeated.
+# API generators run on the login node
 # (only HTTP calls); `vllm` generators run inside scripts/slurm/vllm_generate.sbatch,
 # which starts the server and calls this script with ONLY set.
 #
@@ -26,12 +26,6 @@ shift 2
 source "$HOME/miniconda3/etc/profile.d/conda.sh"
 conda activate part-surrogate
 export PYTHONPATH="$PWD"
-[ -f "$HOME/.gcp/vertex_env.sh" ] && source "$HOME/.gcp/vertex_env.sh"
-for k in deepseek; do
-  f="$HOME/.${k}_key"; v="$(echo "$k" | tr a-z A-Z)_API_KEY"
-  [ -n "${!v:-}" ] || { [ -s "$f" ] && export "$v=$(cat "$f")"; }
-done
-
 CFG=${CFG:-narrative/configs/narrative_top.yaml}
 OUT=$(python -c "import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))['outputs']['narratives'])" "$CFG")
 WORKERS=${WORKERS:-1}
@@ -44,13 +38,22 @@ if [[ "$BLOCK" == uniform* || "${JETS##*/}" == uniform*_jets.json ]]; then
   fi
   python -m narrative.select_top_jets --config "$CFG" --check "$JETS"
 fi
-N_JETS=$(python -c "import json,sys; print(len(json.load(open(sys.argv[1]))['jets']))" "$JETS")
+[ -f "$JETS" ] || { echo "Missing sample: $JETS" >&2; exit 1; }
 
 # name backend model effort extra_body(JSON), one generator per line
 python - "$CFG" "${ONLY:-}" <<'EOF' |
 import json, sys, yaml
-only = set(sys.argv[2].split())
-for g in yaml.safe_load(open(sys.argv[1]))["generators"]:
+requested = sys.argv[2].split()
+generators = yaml.safe_load(open(sys.argv[1]))["generators"]
+names = [g["name"] for g in generators]
+only = set(requested)
+if not names or len(set(names)) != len(names):
+    sys.exit("Expected distinct generator names in the config")
+if only - set(names):
+    sys.exit(f"Unknown generators in ONLY: {sorted(only - set(names))}")
+if len(only) != len(requested) or (sys.argv[2] and not only):
+    sys.exit("Expected distinct generator names in ONLY")
+for g in generators:
     if only and g["name"] not in only:
         continue
     if not only and g["backend"] == "vllm":
@@ -61,12 +64,13 @@ for g in yaml.safe_load(open(sys.argv[1]))["generators"]:
     print(g["name"], g["backend"], g["model"], g.get("reasoning_effort") or "-", extra)
 EOF
 while read -r name backend model effort extra_body; do
-  out="$OUT/${BLOCK}_${name}.jsonl"
-  if [ -f "$out" ]; then
-    n=$(wc -l < "$out"); e=$(grep -c '"status": "error"' "$out" || true)
-    if [ "$n" -eq "$N_JETS" ] && [ "$e" -eq 0 ]; then echo "skip  $name (complete)"; continue; fi
-    echo "redo  $name ($n/$N_JETS records, $e errors)"; rm -f "$out"
+  if [[ "$backend" == vertex && -f "$HOME/.gcp/vertex_env.sh" ]]; then
+    source "$HOME/.gcp/vertex_env.sh" < /dev/null
+  elif [[ "$backend" == deepseek && -z "${DEEPSEEK_API_KEY:-}" && -s "$HOME/.deepseek_key" ]]; then
+    DEEPSEEK_API_KEY=$(cat "$HOME/.deepseek_key")
+    export DEEPSEEK_API_KEY
   fi
+  out="$OUT/${BLOCK}_${name}.jsonl"
   echo "===== $BLOCK $name ($backend $model) $(date '+%F %T')"
   extra=(); [ "$effort" != "-" ] && extra+=(--reasoning-effort "$effort")
   [ "$extra_body" != "-" ] && extra+=(--extra-body "$extra_body")
@@ -78,8 +82,11 @@ done
 
 # Both readings of the same run, kept beside it: after one attempt (the model
 # unaided, the published contract) and after the refine loop (what is delivered).
+# GPU jobs may still be running. Never overwrite the paper tables on resume.
+report_type=report
+if [[ "$BLOCK" == uniform* ]]; then report_type=preview; fi
 for which in first final; do
   echo; echo "##### attempt: $which"
   python -m narrative.blocks_report --config "$CFG" --blocks "$BLOCK" --attempt "$which" \
-    | tee "$OUT/${BLOCK}_report_${which}.txt"
+    | tee "$OUT/${BLOCK}_${report_type}_${which}.txt"
 done

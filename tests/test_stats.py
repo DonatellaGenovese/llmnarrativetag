@@ -32,6 +32,9 @@ class LinearModel:
     def predict(self, x):
         return self.intercept_ + 0.01 * x["m"].to_numpy() - 2.0 * x["tau32"].to_numpy()
 
+    def eval_terms(self, x):
+        return np.column_stack((0.01 * x["m"], -2.0 * x["tau32"]))
+
 
 def table(n, seed, shift):
     rng = np.random.default_rng(seed)
@@ -54,7 +57,8 @@ class TestReferenceSplit(unittest.TestCase):
         cls.val, cls.test = table(20000, 1, 0.0), table(20000, 2, 3.0)
         cls.val.to_parquet(d / "features_val.parquet")
         cls.test.to_parquet(d / "features_test.parquet")
-        joblib.dump({"ebm": LinearModel(), "obs": OBS, "clip": {"t_clip_lo": -10.0, "t_clip_hi": 10.0}},
+        joblib.dump({"ebm": LinearModel(), "obs": OBS, "raw_medians": {"m": 123.0, "tau32": 0.4},
+                     "clip": {"t_clip_lo": -10.0, "t_clip_hi": 10.0}},
                     d / "ebm.joblib")
         cls.cfg = {"inputs": {"features": "features_test.parquet", "model": "ebm.joblib",
                               "reference": "features_val.parquet"}}
@@ -82,6 +86,48 @@ class TestReferenceSplit(unittest.TestCase):
         g = LinearModel().predict(v[OBS])
         np.testing.assert_array_equal(self.stats.resid_grid, _grid(np.abs(t_clip - g)))
         self.assertEqual(self.stats.n_by_class["top"], int((dec == "top").sum()))
+
+    def test_imputation_shared_by_stats_gate_and_terms(self):
+        from narrative.artefact import ArtefactBuilder
+        from narrative.gate_top import _predict
+        from surrogate.train_surrogates_top import prepare_raw_X
+
+        model = self.d / "ebm.joblib"
+        data = pd.DataFrame({"jet_id": [20, 21, 22, 23], "t": [1., 2., -1., -2.],
+                             "tau32": [np.inf, 0.6, 0.5, 0.3],
+                             "m": [np.nan, 101., 111., 120.]})
+        original = data.copy()
+        train = pd.DataFrame({"m": [122., np.nan, 124.], "tau32": [0.2, 0.4, 0.6]})
+        _, medians = prepare_raw_X(train, OBS)
+        self.assertEqual(medians, joblib.load(model)["raw_medians"])
+        x, _ = prepare_raw_X(data, OBS, medians)
+        np.testing.assert_array_equal(x[0], [123., 0.4])
+        expected = LinearModel().predict(pd.DataFrame(x, columns=OBS))
+        np.testing.assert_array_equal(_predict(model, data), expected)
+
+        data.to_parquet(self.d / "incomplete.parquet")
+        stats = build_stats(self.d / "incomplete.parquet", model)
+        np.testing.assert_array_equal(stats.resid_grid, _grid(np.abs(data["t"] - expected)))
+        # Only the single measured top-class value belongs to each feature grid.
+        np.testing.assert_array_equal(stats.obs_grid["m|top"], 101.)
+        np.testing.assert_array_equal(stats.obs_grid["tau32|top"], 0.6)
+
+        cfg = yaml.safe_load(CFG.read_text())
+        cfg["abstention"].pop("gate", None)
+        builder = ArtefactBuilder(model, stats, cfg)
+        rec = builder.build(data, 0)
+        self.assertEqual(rec["meta"]["imputed_observables"], OBS)
+        self.assertEqual(rec["meta"]["g_hat"], round(expected[0], 4))
+        self.assertEqual([(f["value"], f["phi"]) for f in rec["artefact"]["features"]],
+                         [(123., 1.23), (0.4, -0.8)])
+        self.assertNotIn("imputed_observables", builder.build(data, 1)["meta"])
+        pd.testing.assert_frame_equal(data, original)
+
+    def test_missing_training_median_is_not_learned_from_validation(self):
+        from surrogate.preprocessing import impute_observables
+        for medians in ({}, {"m": np.nan}):
+            with self.assertRaisesRegex(ValueError, "training median for m"):
+                impute_observables(pd.DataFrame({"m": [np.nan, 55.]}), ["m"], medians)
 
     def test_not_the_test_distribution(self):
         dec = decisions(self.test["t"].to_numpy())

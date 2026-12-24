@@ -48,6 +48,8 @@ import yaml
 from scipy.stats import kendalltau, spearmanr
 from sklearn.metrics import roc_auc_score
 
+from surrogate.preprocessing import impute_observables
+
 MODELS = ("ridge", "ebm", "gbdt")
 
 
@@ -63,9 +65,7 @@ def load_run(d: Path, idx: np.ndarray, thresholds: tuple) -> dict:
     t = feats["t"].to_numpy(np.float64)
 
     # Contributions on the sampled jets, NaNs filled as at fit time.
-    x = feats.iloc[idx][obs].copy()
-    for c in obs:
-        x[c] = x[c].fillna(bundle["raw_medians"][c])
+    x = impute_observables(feats.iloc[idx], obs, bundle["raw_medians"])
     phi = np.asarray(bundle["ebm"].eval_terms(x), dtype=np.float64)
 
     pred = pd.read_parquet(d / "models/test_predictions.parquet", columns=["t_clip", "t_hat_ebm"])

@@ -1,157 +1,169 @@
-"""Judge verdicts for the human-annotation sample, as a spreadsheet.
+"""Report one judgment file, keeping judges and repetitions separate.
 
-The twenty items in `annotation_set/` were drawn from the same pool the judge
-scored — the narratives of block v16 that passed verification — so every one of
-them already has a machine verdict. This writes those verdicts out beside the
-provenance the annotators do not see, ready to be joined against their sheets
-once they are filled in.
-
-Two files, because they answer different questions and one of them is
-unreadable in a spreadsheet:
-
-    judge_scores.csv    one row per item, one column per dimension
-    judge_reasons.csv   the same verdicts with the justification text
-
-Neither aggregates over generators: five narratives per generator is far too few
-to compare generators, and a column that invited that comparison would be read
-as one.
-
-`--by-model` is a separate report over a different population — every narrative
-the judge scored, not the twenty sampled for the annotators — where the counts
-are large enough to mean something. It writes nothing; it prints the table, and
-`--latex` emits the body.
-
-    python -m evaluation.judge_report              # the two CSVs
-    python -m evaluation.judge_report --by-model   # mean +- SD per generator
+Use --by-model for the entire sweep. Otherwise join its votes to a blinded
+annotation set by model and jet, checking provenance before writing either CSV.
 """
-
 from __future__ import annotations
 
 import argparse
 import csv
 import json
 import statistics as st
+from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List
 
-DIMENSIONS = ("linguistic_realization", "internal_consistency", "overall_satisfaction")
-SHORT = {"linguistic_realization": "ling", "internal_consistency": "inte",
-         "overall_satisfaction": "over"}
-LABEL = {"linguistic_realization": "Ling. Realization",
-         "internal_consistency": "Int. Consistency",
-         "overall_satisfaction": "Overall Sat."}
-# Delivery-rate order, so this table can be read against the pass-rate table.
-MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "deepseek-v4-flash", "gpt-oss-120b"]
+from evaluation.ratings import COLUMNS, dimensions, read_key, validate_scores
+
+ROOT = Path(__file__).resolve().parent
 
 
-def judge_key(model: str, jet_id) -> str:
-    """The id `judge.py --from-runs` assigns, rebuilt from the annotation key."""
-    short = model.replace("gemini-3.5-", "g").replace("deepseek-v4-", "d").replace("gpt-oss-", "o")
-    return f"{short}-{jet_id}"
+def read_verdicts(path: Path, judge=None, rep=0):
+    """Reject mixed experiments, duplicate votes and incomplete comparisons."""
+    votes = defaultdict(dict)
+    expected = set()
+    seen = set()
+    signatures = set()
+    rows = {}
+    with path.open() as fh:
+        for i, line in enumerate(fh, 1):
+            r = json.loads(line)
+            if judge and r["judge"] != judge:
+                continue
+            if r.get("rep", 0) != rep:
+                continue
+            prompt = r["prompt_id"]
+            cohort = r.get("cohort")
+            signatures.add((prompt, cohort, r.get("block"), r.get("view"), r.get("n_items")))
+            if len(signatures) != 1:
+                raise ValueError(f"{path}:{i}: mixed prompts, cohorts or views")
+            if cohort or prompt == "judge-v3":
+                if r.get("view") != "final" or r.get("delivered") is not True or r["status"] != "ok":
+                    raise ValueError(f"{path}:{i}: expected a verified final narrative")
+            pair = (r["model"], str(r["jet_id"]))
+            identity = (r["id"], r.get("text_sha256"), r["decision"], r["regime"])
+            if rows.setdefault(pair, identity) != identity:
+                raise ValueError(f"inconsistent narrative for {pair}")
+            expected.add(pair)
+            seen.add(r["judge"])
+            if "verdict" not in r:
+                if "error" not in r:
+                    raise ValueError(f"{path}:{i}: missing verdict")
+                continue
+            validate_scores(r["verdict"], dimensions(prompt))
+            group = votes[r["judge"]]
+            if pair in group:
+                raise ValueError(f"duplicate verdict for {r['judge']} {pair}, repetition {rep}")
+            group[pair] = r
+    if not signatures:
+        raise ValueError(f"{path}: no judgments for this judge and repetition")
+    prompt, cohort, block, view, count = signatures.pop()
+    if count is not None and len(expected) != count:
+        raise ValueError(f"incomplete sweep: {len(expected)} of {count} narratives")
+    if len({v[0] for v in rows.values()}) != len(rows):
+        raise ValueError("one narrative ID names multiple model/jet pairs")
+    for name in sorted(seen):
+        if set(votes[name]) != expected:
+            raise ValueError(f"{name}: {len(expected) - len(votes[name])} missing verdicts")
+    if cohort or prompt == "judge-v3":
+        if len(expected) != len({m for m, _ in expected}) * len({j for _, j in expected}):
+            raise ValueError("incomplete generator groups across jets")
+    return dict(votes), prompt, cohort, block
 
 
-def by_model(verdicts: Dict[str, dict], latex: bool) -> None:
-    """Mean +- SD per generator over every narrative the judge scored.
-
-    Conditional on passing verification, since only accepted narratives are
-    judged, so the N differ by an order of magnitude between generators and the
-    columns are not directly comparable. Printing N beside them is what stops
-    the table being read as a ranking.
-    """
-    scores: Dict[str, Dict[str, List[int]]] = {
-        m: {d: [] for d in DIMENSIONS} for m in MODELS
-    }
-    for r in verdicts.values():
-        m = r.get("model")
-        if m not in scores:          # a judged item outside the four generators
-            continue
-        for d in DIMENSIONS:
-            scores[m][d].append(r["verdict"][d]["score"])
-
-    def cell(v: List[int]) -> str:
-        return f"{st.mean(v):.2f} ± {st.stdev(v) if len(v) > 1 else 0.0:.2f}"
-
-    print(f"\n{'Model':<24} {'N':>3}  " + "  ".join(f"{LABEL[d]:<17}" for d in DIMENSIONS))
-    for m in MODELS:
-        v = scores[m][DIMENSIONS[0]]
-        if not v:
-            print(f"{m:<24} {'-':>3}   (no verdicts)")
-            continue
-        print(f"{m:<24} {len(v):>3}  "
-              + "  ".join(f"{cell(scores[m][d]):<17}" for d in DIMENSIONS))
-
+def by_model(verdicts, dims, latex):
+    scores = defaultdict(lambda: {d: [] for d in dims})
+    for (model, jet), r in verdicts.items():
+        for d in dims:
+            scores[model][d].append(r["verdict"][d]["score"])
+    print(f"{'Model':<25} {'N':>5}  " + "  ".join(f"{COLUMNS[d][2]:<19}" for d in dims))
+    body = []
+    for model, cols in sorted(scores.items()):
+        n = len(cols[dims[0]])
+        cells = [f"{st.mean(v):.2f} ± {st.stdev(v):.2f}" if n > 1 else f"{v[0]:.2f} ± n/a"
+                 for v in cols.values()]
+        print(f"{model:<25} {n:>5}  " + "  ".join(f"{c:<19}" for c in cells))
+        body.append(" & ".join([model, str(n), *cells]).replace("±", r"$\pm$") + r" \\")
     if latex:
         print("\n% LaTeX body")
-        for m in MODELS:
-            v = scores[m][DIMENSIONS[0]]
-            if not v:
-                continue
-            cells = " & ".join(cell(scores[m][d]).replace("±", "$\\pm$") for d in DIMENSIONS)
-            print(f"{m} & {len(v)} & {cells} \\\\")
+        print("\n".join(body))
 
 
-def main() -> None:
-    repo = Path(__file__).resolve().parents[1]
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--set", type=Path, default=repo / "evaluation/annotation_set",
-                   help="The set as handed out; KEY.csv is read from here")
-    p.add_argument("--block", default="v16")
-    p.add_argument("--judge", default="claude-sonnet-5")
-    p.add_argument("--out", type=Path, default=repo / "evaluation/results")
-    p.add_argument("--by-model", action="store_true",
-                   help="Per-generator means over every judged narrative, not the 20-item set")
-    p.add_argument("--latex", action="store_true", help="With --by-model, emit the LaTeX body too")
+def export(directory, out, votes, prompt, cohort, block, rep):
+    key = read_key(directory)
+    dims = dimensions(prompt)
+    names = sorted(votes)
+    scores, reasons = [], []
+    for nid, k in key.items():
+        pair = k["model"], k["jet_id"]
+        if k.get("cohort") != cohort or (block and block != k["block"]):
+            raise ValueError(f"{nid}: annotation and judgment samples differ")
+        if k.get("prompt_id", prompt) != prompt or (prompt == "judge-v3" and not cohort):
+            raise ValueError(f"{nid}: incompatible annotation rubric or missing provenance")
+        row = [nid, *pair, k["decision"], k["regime"], k.get("words", ""),
+               k["block"], prompt, cohort or "", rep]
+        for name in names:
+            r = votes[name].get(pair)
+            if not r or r["decision"] != k["decision"] or r["regime"] != k["regime"]:
+                raise ValueError(f"{nid}: unmatched annotation for {name}")
+            if cohort and (r["id"] != k["source_id"] or r["text_sha256"] != k["text_sha256"]):
+                raise ValueError(f"{nid}: annotation text or source differs from judgment")
+            values = []
+            for d in dims:
+                v = r["verdict"][d]
+                values.append(v["score"])
+                reasons.append([nid, pair[0], name, rep, COLUMNS[d][0], v["score"],
+                                v.get("reason", ""), v.get("evidence", "")])
+            row.extend([*values, sum(v < 3 for v in values)])
+        scores.append(row)
+    out.mkdir(parents=True, exist_ok=True)
+    score_path, reason_path = out / "judge_scores.csv", out / "judge_reasons.csv"
+    if score_path.exists() or reason_path.exists():
+        raise ValueError(f"{out}: report already exists, choose another --out")
+    with score_path.open("x", newline="") as fh, reason_path.open("x", newline="") as rh:
+        writer = csv.writer(fh)
+        cols = [COLUMNS[d][0] for d in dims] + ["n_below_3"]
+        writer.writerow(["id", "model", "jet_id", "decision", "regime", "words",
+                         "block", "prompt_id", "cohort", "rep",
+                         *(f"{name}_{col}" for name in names for col in cols)])
+        writer.writerows(scores)
+        writer = csv.writer(rh)
+        writer.writerow(["id", "model", "judge", "rep", "dimension", "score", "reason", "evidence"])
+        writer.writerows(reasons)
+    print(f"{len(scores)} items, {len(names)} judges in {out}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--input", type=Path, help="Judgment JSONL, including multi-judge files")
+    source.add_argument("--block", help="Resolve a unique final v3 run or historical block")
+    p.add_argument("--judge", help="Restrict to one judge (default all)")
+    p.add_argument("--rep", type=int, default=0, help="One repetition, zero-based")
+    p.add_argument("--set", type=Path, default=ROOT / "annotation_set")
+    p.add_argument("--out", type=Path, help="Fresh CSV destination (default SET/results)")
+    p.add_argument("--by-model", action="store_true")
+    p.add_argument("--latex", action="store_true")
     args = p.parse_args()
-
-    f = repo / "evaluation/results" / f"judgments_{args.block}_{args.judge}.jsonl"
-    if not f.exists():
-        raise SystemExit(f"not found: {f}")
-    verdicts: Dict[str, dict] = {}
-    for line in f.read_text().splitlines():
-        r = json.loads(line)
-        if "verdict" in r:
-            verdicts[r["id"]] = r
-
-    if args.by_model:
-        print(f"judge:  {args.judge}   block: {args.block}   "
-              f"{len(verdicts)} narratives judged")
-        by_model(verdicts, args.latex)
-        return
-
-    key_rows = list(csv.DictReader(open(args.set / "KEY.csv")))
-    missing = []
-
-    scores_path = args.out / "judge_scores.csv"
-    reasons_path = args.out / "judge_reasons.csv"
-    with open(scores_path, "w", newline="") as fh, open(reasons_path, "w", newline="") as rh:
-        w = csv.writer(fh)
-        w.writerow(["id", "model", "jet_id", "decision", "regime", "words"]
-                   + [SHORT[d] for d in DIMENSIONS] + ["n_below_3"])
-
-        rw = csv.writer(rh)
-        rw.writerow(["id", "model", "dimension", "score", "reason", "evidence"])
-
-        for k in key_rows:
-            row = [k["id"], k["model"], k["jet_id"], k["decision"], k["regime"], k.get("words", "")]
-            rec = verdicts.get(judge_key(k["model"], k["jet_id"]))
-            if rec is None:
-                missing.append(k["id"])
-                w.writerow(row + ["", "", "", ""])
-                continue
-            scores = []
-            for d in DIMENSIONS:
-                s = rec["verdict"][d]["score"]
-                scores.append(s)
-                rw.writerow([k["id"], k["model"], SHORT[d], s,
-                             rec["verdict"][d].get("reason", ""),
-                             rec["verdict"][d].get("evidence", "")])
-            w.writerow(row + scores + [sum(1 for s in scores if s < 3)])
-
-    print(f"judge:  {args.judge}")
-    print(f"items:  {len(key_rows)}" + (f"   MISSING: {missing}" if missing else ""))
-    print(f"\nwrote {scores_path}")
-    print(f"wrote {reasons_path}")
+    path = args.input
+    if path is None:
+        block = args.block or "v16"
+        results = ROOT / "results"
+        paths = list(results.glob(f"judgments_{block}_final_judge-v3_*.jsonl"))
+        if len(paths) > 1:
+            p.error("multiple cohorts for this block, specify --input")
+        path = paths[0] if paths else results / f"judgments_{block}_{args.judge or 'claude-sonnet-5'}.jsonl"
+    try:
+        votes, prompt, cohort, block = read_verdicts(path, args.judge, args.rep)
+        print(f"{path.name} | {prompt} | repetition {args.rep}")
+        if args.by_model:
+            for name, records in sorted(votes.items()):
+                print(f"\n{name} | {len(records)} narratives")
+                by_model(records, dimensions(prompt), args.latex)
+        else:
+            export(args.set, args.out or args.set / "results", votes, prompt, cohort,
+                   block or args.block, args.rep)
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        p.error(str(exc))
 
 
 if __name__ == "__main__":

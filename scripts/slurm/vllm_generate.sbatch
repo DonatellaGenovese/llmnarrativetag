@@ -10,15 +10,15 @@
 #   # debug test: 3 jets, 30 min
 #   sbatch --qos=boost_qos_dbg --time=00:30:00 \
 #          --export=ALL,MODEL=gpt-oss-120b,TEST=1 scripts/slurm/vllm_generate.sbatch
-#   # a block, e.g. v17 for gpt-oss
-#   sbatch --export=ALL,MODEL=gpt-oss-120b,BLOCK=v17 scripts/slurm/vllm_generate.sbatch
+#   # a block, e.g. uniform500 for gpt-oss
+#   sbatch --export=ALL,MODEL=gpt-oss-120b,BLOCK=uniform500 scripts/slurm/vllm_generate.sbatch
 #   # qwen3.8-27b: 1 GPU
 #   sbatch --gres=gpu:1 --cpus-per-task=8 --mem=120G \
 #          --export=ALL,MODEL=qwen3.8-27b,TEST=1 ... scripts/slurm/vllm_generate.sbatch
 #
 # Variables: MODEL (required), TEST=1 (3 jets, written to
-# <outputs>/vllmtest_<MODEL>_<job>.jsonl), BLOCK and JETS (default v17 and its
-# run100_jets.json), CFG (default the top-tagging config), WORKERS (default 48).
+# <outputs>/vllmtest_<MODEL>_<job>.jsonl), BLOCK and JETS (default uniform500 and
+# <outputs>/<BLOCK>_jets.json), CFG (default the top-tagging config), WORKERS (default 48).
 # Writes <outputs>/<BLOCK>_<MODEL>.jsonl and, beside it, <...>.vllm.json with
 # the vLLM/torch versions, the weights' revision and the serve arguments.
 
@@ -35,24 +35,36 @@
 #SBATCH --output=slurm_logs/%x-%j.out
 
 set -eo pipefail
-REPO="${SLURM_SUBMIT_DIR:-$HOME/llmnarrativetag}"
-cd "$REPO"
+PROJECT_DIR="${SLURM_SUBMIT_DIR:-$HOME/llmnarrativetag}"
+cd "$PROJECT_DIR"
 source scripts/vllm_models.sh
 source "$HOME/miniconda3/etc/profile.d/conda.sh"
 
 MODEL=${MODEL:?set MODEL, e.g. --export=ALL,MODEL=gpt-oss-120b}
 vllm_model "$MODEL"
 CFG=${CFG:-narrative/configs/narrative_top.yaml}
-BLOCK=${BLOCK:-v17}
-JETS=${JETS:-narrative/outputs/top/narratives/run100_jets.json}
+BLOCK=${BLOCK:-uniform500}
 WORKERS=${WORKERS:-48}
 OUT=$(conda run -n part-surrogate python -c "import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))['outputs']['narratives'])" "$CFG")
+
+JETS=${JETS:-$OUT/${BLOCK}_jets.json}
+[ -f "$JETS" ] || { echo "Missing sample: $JETS" >&2; exit 1; }
+if [[ "$BLOCK" == uniform* || "${JETS##*/}" == uniform*_jets.json ]]; then
+  [[ "${JETS##*/}" == "${BLOCK}_jets.json" ]] || { echo "Wrong sample for block $BLOCK" >&2; exit 1; }
+fi
+mkdir -p "$OUT"
 
 n_gpu=$(nvidia-smi -L | wc -l)
 echo "### $(date '+%F %T')  node $(hostname)  job $SLURM_JOB_ID  model $MODEL  gpus $n_gpu  tp $TP"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 [ "$n_gpu" -eq "$TP" ] || { echo "model $MODEL needs $TP GPUs, the job has $n_gpu (see the header)"; exit 1; }
 [ -f "$MODEL_DIR/REVISION" ] || { echo "no weights at $MODEL_DIR (run scripts/setup_vllm.sh weights $MODEL)"; exit 1; }
+
+mapfile -t installed < "$MODEL_DIR/REVISION"
+if [[ "${installed[0]}" != "$REPO" || "${installed[1]}" != "$REV" ]]; then
+  echo "Weights in $MODEL_DIR do not match $REPO@$REV" >&2
+  exit 1
+fi
 
 # Offline: compute nodes have no internet, and nothing should be fetched anyway.
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1
@@ -63,6 +75,8 @@ LOG="slurm_logs/vllm-server-$SLURM_JOB_ID.log"
 conda activate "$VLLM_ENV"
 VERSIONS=$(python -c "import json, torch, vllm; print(json.dumps({'vllm': vllm.__version__, 'torch': torch.__version__, 'cuda': torch.version.cuda}))")
 echo "versions: $VERSIONS"
+# Stable across job IDs and ports, specific to the served weights and runtime.
+export VLLM_RUN_SIGNATURE="$REPO@$REV|$TP|$SERVE_ARGS|$VERSIONS"
 echo "### starting vLLM  $(date '+%T')  (log: $LOG)"
 # shellcheck disable=SC2086
 vllm serve "$MODEL_DIR" --served-model-name "$MODEL" --tensor-parallel-size "$TP" \
@@ -89,13 +103,18 @@ if [ "${TEST:-0}" = "1" ]; then
 else
   name="${BLOCK}_${MODEL}"
 fi
-python3 - "$OUT/$name.vllm.json" <<EOF
+# Keep the original provenance and record subsequent jobs separately.
+metadata="$OUT/$name.vllm.json"
+if [ -e "$metadata" ]; then
+  metadata="$OUT/$name.$SLURM_JOB_ID.${SLURM_RESTART_COUNT:-0}.vllm.json"
+fi
+python3 - "$metadata" <<EOF
 import json, sys
 json.dump({"model": "$MODEL", "repo": "$REPO", "revision": "$REV", "tensor_parallel": $TP,
            "serve_args": "$SERVE_ARGS", "versions": $VERSIONS, "node": "$(hostname)",
            "job": "$SLURM_JOB_ID", "workers": $WORKERS,
            "gpus": "$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader | head -1)"},
-          open(sys.argv[1], "w"), indent=2)
+          open(sys.argv[1], "x"), indent=2)
 EOF
 
 g0=$(date +%s)
@@ -103,7 +122,7 @@ if [ "${TEST:-0}" = "1" ]; then
   # Three jets of the shared sample, all at once: checks the contract end to end
   # and measures the speed the block estimate is made from.
   conda activate part-surrogate
-  export PYTHONPATH="$REPO"
+  export PYTHONPATH="$PROJECT_DIR"
   rows=$(python -c "import json,sys; print(' '.join(map(str, json.load(open(sys.argv[1]))['jets'][:3])))" "$JETS")
   gen=$(python - "$CFG" "$MODEL" <<'EOF'
 import json, sys, yaml

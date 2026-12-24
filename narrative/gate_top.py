@@ -53,6 +53,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from surrogate.preprocessing import impute_observables
+
 REGIME_FULL, REGIME_CAVEAT, REGIME_ABSTAIN = "full", "caveat", "abstain"
 QUANTILE_METHOD = "inverted_cdf"
 
@@ -136,7 +138,8 @@ class TopGate:
 
 def _predict(model: Path, df: pd.DataFrame) -> np.ndarray:
     bundle = joblib.load(model)
-    return np.asarray(bundle["ebm"].predict(df[list(bundle["obs"])]), dtype=np.float64)
+    x = impute_observables(df, bundle["obs"], bundle["raw_medians"])
+    return np.asarray(bundle["ebm"].predict(x), dtype=np.float64)
 
 
 def main() -> None:

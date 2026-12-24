@@ -36,6 +36,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from surrogate.preprocessing import impute_observables
+
 # 10001 levels resolve a percentile to 0.01, which two-decimal `pct` needs and
 # ~200k reference jets per class amply support. At 1001 the finest rarity was
 # 0.1 and 6% of values saturated to a literal 0.0.
@@ -160,7 +162,8 @@ def build_stats(
         raise ValueError(f"config observables {list(obs)} != model observables {obs_cols}")
 
     df = pd.read_parquet(features_parquet)
-    x = df[obs_cols]
+    # Impute for prediction only. Observable grids below use actual measurements.
+    x = impute_observables(df, obs_cols, bundle["raw_medians"])
     g = np.asarray(ebm.predict(x), dtype=np.float64)
     t = df["t"].to_numpy(dtype=np.float64)
     t_clip = np.clip(t, clip["t_clip_lo"], clip["t_clip_hi"])

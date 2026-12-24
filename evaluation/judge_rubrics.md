@@ -1,4 +1,4 @@
-# Judge rubrics (draft, 16 November 2026)
+# Judge rubrics (judge-v3)
 
 Three dimensions, each scored 0–3 (3 = strongly agree, 0 = strongly disagree).
 The judge reads the narrative only; for each dimension it gives one or two

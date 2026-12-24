@@ -167,6 +167,13 @@ def expected_values(artefact: dict, task: Optional[ModuleType] = None) -> Dict[s
     return expected
 
 
+def _requires_decision(prompt_id: Optional[str]) -> bool:
+    # Historical top-tagging runs did not ask for DEC. Other tasks define
+    # their own tags through the task module.
+    version = re.fullmatch(r"top-v(\d+)", prompt_id or "")
+    return version is not None and int(version[1]) >= 18
+
+
 def required_reading_tags(artefact: dict, reading_top_k: int = READING_TOP_K,
                           task: Optional[ModuleType] = None) -> List[str]:
     """Reading tags the narrative must carry, as opposed to may carry.
@@ -193,7 +200,7 @@ def required_reading_tags(artefact: dict, reading_top_k: int = READING_TOP_K,
 
 
 def expected_words(artefact: dict, reading_top_k: int = READING_TOP_K,
-                   task: Optional[ModuleType] = None) -> Dict[str, str]:
+                   task: Optional[ModuleType] = None, prompt_id: Optional[str] = None) -> Dict[str, str]:
     """Tag name -> the word the narrative must use, wherever it appears.
 
     Computed for every observable, not only the ones obliged to carry a reading:
@@ -202,6 +209,8 @@ def expected_words(artefact: dict, reading_top_k: int = READING_TOP_K,
     demanded of the head — but one offered on the tail is still checked.
     """
     out: Dict[str, str] = {}
+    if _requires_decision(prompt_id):
+        out["DEC"] = artefact["decision"]
     if "recon_pct" in artefact:
         out["GQ"] = recon_word(float(artefact["recon_pct"]))
     decision, other = artefact.get("decision"), artefact.get("other_class")
@@ -218,7 +227,8 @@ def expected_words(artefact: dict, reading_top_k: int = READING_TOP_K,
     return out
 
 
-def required_tags(artefact: dict, task: Optional[ModuleType] = None) -> List[str]:
+def required_tags(artefact: dict, task: Optional[ModuleType] = None,
+                  prompt_id: Optional[str] = None) -> List[str]:
     """Tags the narrative must use at least once.
 
     `n_other` / `phi_other` are exempt when no observable was held back: with
@@ -232,6 +242,8 @@ def required_tags(artefact: dict, task: Optional[ModuleType] = None) -> List[str
     # having written `unusual` adds nothing, and R was the most omitted tag of
     # all on every model.
     keep = set(required_reading_tags(artefact, task=task))
+    if _requires_decision(prompt_id):
+        keep.add("DEC")
     exp = {k: v for k, v in exp.items() if not k.startswith("R") or k in keep}
     return sorted(list(exp) + [t for t in keep if t not in exp])
 
@@ -290,11 +302,13 @@ def verify(
     require_complete: bool = True,
     extra_literals: Sequence[str] = (),
     task: Optional[ModuleType] = None,
+    prompt_id: Optional[str] = None,
 ) -> VerificationReport:
     """`task`: the module narrative.task.load_task returns for the config, None
-    for top tagging."""
+    for top tagging. Pass the recorded prompt_id to enforce the correct
+    contract. Records without an ID retain the historical rules."""
     expected = expected_values(artefact, task)
-    words = expected_words(artefact, task=task)
+    words = expected_words(artefact, task=task, prompt_id=prompt_id)
     aliases = getattr(task, "WORD_ALIASES", {})
     violations: List[Violation] = []
 
@@ -326,7 +340,12 @@ def verify(
         tag, word = match.group(1), match.group(2).lower()
         word = aliases.get(tag, {}).get(word, word)
         if tag not in words:
-            if tag not in expected:
+            if tag in expected:
+                # A correct occurrence elsewhere cannot validate this one.
+                violations.append(
+                    Violation("malformed_tag", f"{tag} requires a number, got {word!r}", tag=tag)
+                )
+            else:
                 violations.append(
                     Violation("unknown_tag", f"{tag!r} is not a field of this artefact", tag=tag)
                 )
@@ -342,7 +361,7 @@ def verify(
             )
 
     # 2. Every artefact number actually used.
-    needed = required_tags(artefact, task)
+    needed = required_tags(artefact, task, prompt_id=prompt_id)
     lookup: Dict[str, object] = {**expected, **words}
     if require_complete:
         for tag in needed:

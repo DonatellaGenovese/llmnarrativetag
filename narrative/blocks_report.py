@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from collections import defaultdict
 from math import comb
 from pathlib import Path
@@ -30,7 +31,8 @@ from typing import Dict, List
 
 import yaml
 
-from .generator import load_glossary
+from .generator import NarrativeGenerator, load_glossary
+from .report_validation import read_records, read_sample, validate_run
 from .task import load_task
 from .verifier import verify
 
@@ -81,44 +83,132 @@ def pick_attempt(record: dict, which: str = "final"):
     return atts[-1]
 
 
+def _score_records(records, glossary, which, *, check_delivery=False):
+    """Derive scores and attempts-to-delivery from the same snapshot."""
+    scores, delivery = {}, {}
+    for r in records:
+        jet = r["jet_id"]
+        attempts = r.get("attempts") or []
+        if not attempts:
+            continue
+        selected = pick_attempt(r, which)
+        if selected is None:
+            continue
+        delivery[jet] = 0
+        for k, att in enumerate(attempts, start=1):
+            if "completion" not in att:
+                continue
+            rep = verify(att["completion"]["text"], r["artefact"], glossary=glossary,
+                         task=TASK[0], prompt_id=r.get("prompt_id"))
+            if rep.ok and not delivery[jet]:
+                delivery[jet] = k
+            if att is selected:
+                kinds = {v.kind for v in rep.violations}
+                scores[jet] = {f: not (kinds & set(ks)) for f, ks in FAMILIES.items()}
+                scores[jet]["TOTAL"] = rep.ok
+        if check_delivery:
+            expected = len(attempts) if r["status"] == "ok" else 0
+            if delivery[jet] != expected:
+                raise ValueError(f"jet {jet}: delivery disagrees with fresh verification")
+    return scores, delivery
+
+
 def score_file(path: Path, glossary: dict, which: str = "final") -> Dict[int, dict]:
     """Per-jet family verdicts for one run, from a fresh verification."""
-    out: Dict[int, dict] = {}
-    for line in path.read_text().splitlines():
-        r = json.loads(line)
-        if not r["attempts"]:
-            continue  # abstained: no narrative was requested
-        att = pick_attempt(r, which) or {}
-        if "completion" not in att:
-            # The call itself failed — a 429, a timeout — so there is no text to
-            # judge. Counting it as a failure would charge the model for the
-            # provider's quota; counting it as a pass is worse. It is excluded,
-            # and `n` in the report drops accordingly.
-            continue
-        rep = verify(att["completion"]["text"], r["artefact"], glossary=glossary, task=TASK[0])
-        kinds = {v.kind for v in rep.violations}
-        out[r["jet_id"]] = {f: not (kinds & set(ks)) for f, ks in FAMILIES.items()}
-        out[r["jet_id"]]["TOTAL"] = rep.ok
-    return out
+    records = map(json.loads, path.read_text().splitlines())
+    return _score_records(records, glossary, which)[0]
 
 
 def attempts_to_pass(path: Path, glossary: dict) -> Dict[int, int]:
-    """Per narrated jet: the number of the first attempt that passes a fresh
-    verification (1 = unaided), or 0 if none of the attempts made does. Jets
-    whose call produced no text at all are left out, as in `score_file`."""
-    out: Dict[int, int] = {}
-    for line in path.read_text().splitlines():
-        r = json.loads(line)
-        atts = [a for a in r.get("attempts") or [] if "completion" in a]
-        if not atts:
+    """First passing attempt per narrated jet, or zero if none passed."""
+    records = map(json.loads, path.read_text().splitlines())
+    return _score_records(records, glossary, "final")[1]
+
+
+def collect_runs(args, cfg, repo, glossary, run_dirs):
+    """Check all requested blocks before printing any scientific result."""
+    configured = {g["name"]: g for g in cfg["generators"]}
+    issues = []
+    if not configured or len(configured) != len(cfg["generators"]):
+        raise SystemExit("Expected distinct generator names in the configuration")
+    if len(set(args.blocks)) != len(args.blocks) or len(set(MODELS)) != len(MODELS):
+        raise SystemExit("Repeated block or model name")
+    if set(MODELS) != set(configured):
+        issues.append("model selection differs from the full configured generator list")
+    data, delivery = defaultdict(dict), defaultdict(dict)
+    seen_ids = set()
+    reference = None
+    prompt = None
+    summaries = []
+    for blk in args.blocks:
+        sample = None
+        sample_name = f"{blk}_jets.json"
+        locations = [repo / cfg["outputs"]["narratives"], *run_dirs]
+        path = next((d / sample_name for d in locations if (d / sample_name).is_file()), None)
+        if path is None:
+            issues.append(f"{blk}: missing {sample_name}, cannot validate jet membership")
+        else:
+            try:
+                sample = read_sample(path)
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                issues.append(f"{sample_name}: {exc}")
+        if args.strict and sample is None:
             continue
-        out[r["jet_id"]] = 0
-        for k, att in enumerate(atts, start=1):
-            if verify(att["completion"]["text"], r["artefact"], glossary=glossary,
-                      task=TASK[0]).ok:
-                out[r["jet_id"]] = k
-                break
-    return out
+        if sample:
+            if prompt is None:
+                prompt = NarrativeGenerator(repo / cfg["prompt"]["path"], glossary, None)
+            ids = {d["jet_id"] for d in sample["diagnostics"]}
+            if ids & seen_ids:
+                issues.append(f"{blk}: {len(ids & seen_ids)} jets shared with earlier blocks")
+            seen_ids.update(ids)
+            if reference is not None and reference != sample.get("reference_sha256"):
+                issues.append(f"{blk}: different reference distributions or gate")
+            reference = sample.get("reference_sha256")
+            counts = sample["regimes_at_selection"]
+            summaries.append(f"{blk}: {sample['n']} unique jets, "
+                             f"{counts.get('full', 0)} full, {counts.get('caveat', 0)} caveat, "
+                             f"{counts.get('abstain', 0)} abstained, "
+                             f"{sample['n_narratable']} eligible per generator")
+
+        for model in MODELS:
+            filename = f"{blk}_{model}.jsonl"
+            candidates = [d / filename for d in run_dirs if (d / filename).is_file()]
+            if len(candidates) > 1:
+                issues.append(f"{filename}: multiple matching runs")
+            path = candidates[0] if candidates else run_dirs[0] / filename
+            try:
+                records = read_records(path, args.strict, issues)
+                if not records:
+                    if path.is_file():
+                        issues.append(f"{filename}: no usable records")
+                    continue
+                if sample and model in configured:
+                    try:
+                        validate_run(records, sample, configured[model], prompt, cfg["llm"])
+                    except (KeyError, TypeError, ValueError) as exc:
+                        issues.append(f"{filename}: {exc}")
+                        if args.strict:
+                            continue
+                scores, attempts = _score_records(records, glossary, args.attempt,
+                                                  check_delivery=args.strict)
+                if sample and len(scores) != sample["n_narratable"]:
+                    issues.append(f"{filename}: scored {len(scores)} of "
+                                  f"{sample['n_narratable']} eligible jets")
+                data[model][blk] = scores
+                delivery[model][blk] = attempts
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                issues.append(f"{filename}: {exc}")
+    if args.strict and issues:
+        raise SystemExit("Strict report blocked:\n  " + "\n  ".join(issues))
+    for issue in issues:
+        print(f"WARNING: {issue}", file=sys.stderr)
+    if args.strict:
+        print(f"Validated {len(configured)} generators")
+        for summary in summaries:
+            print(summary)
+    elif summaries:
+        print("PRELIMINARY REPORT")
+    return data, delivery
 
 
 def main() -> None:
@@ -139,6 +229,9 @@ def main() -> None:
     p.add_argument("--attempt", choices=["first", "final"], default="final",
                    help="first: the model unaided (the published v16 contract); "
                         "final: the delivered narrative after the retry loop")
+    p.add_argument("--strict", action="store_true",
+                   help="Require a complete uniform sample and matching final runs for all "
+                        "configured generators before printing metrics")
     args = p.parse_args()
 
     cfg = yaml.safe_load(args.config.read_text())
@@ -148,17 +241,12 @@ def main() -> None:
     glossary = load_glossary(repo / cfg["glossary"]["path"], require_reviewed=True)
     run_dirs = args.runs or [repo / cfg["outputs"]["narratives"]]
 
-    # model -> block -> {jet_id: verdicts}
-    data: Dict[str, Dict[str, dict]] = defaultdict(dict)
-    for model in MODELS:
-        for blk in args.blocks:
-            for d in run_dirs:
-                f = d / f"{blk}_{model}.jsonl"
-                if f.exists():
-                    data[model][blk] = score_file(f, glossary, args.attempt)
-                    break
+    data, delivery = collect_runs(args, cfg, repo, glossary, run_dirs)
 
-    present = [b for b in args.blocks if any(b in data[m] for m in MODELS)]
+    present = [b for b in args.blocks if any(data[m].get(b) for m in MODELS)]
+    if not present:
+        print("No completed narrative attempts available.")
+        return
     print(f"blocks pooled: {', '.join(present)}   attempt: {args.attempt}\n")
 
     print("POOLED")
@@ -208,6 +296,9 @@ def main() -> None:
             if a not in pooled or b not in pooled:
                 continue
             keys = sorted(set(pooled[a]) & set(pooled[b]))
+            if not keys:
+                print(f"  {a} vs {b}: no shared jets")
+                continue
             x = sum(1 for k in keys if pooled[a][k]["TOTAL"] and not pooled[b][k]["TOTAL"])
             y = sum(1 for k in keys if not pooled[a][k]["TOTAL"] and pooled[b][k]["TOTAL"])
             pv = mcnemar(x, y)
@@ -224,13 +315,7 @@ def main() -> None:
     hist_head = "".join(f"{k:>5}" for k in range(1, max_att + 1))
     print(f"  {'model':<24}{'mean':>6}{'sd':>6}{'deliv':>7}{hist_head}{'fail':>6}")
     for model in MODELS:
-        ks: List[int] = []
-        for blk in present:
-            for d in run_dirs:
-                f = d / f"{blk}_{model}.jsonl"
-                if f.exists():
-                    ks += list(attempts_to_pass(f, glossary).values())
-                    break
+        ks = [k for blk in present for k in delivery[model].get(blk, {}).values()]
         if not ks:
             continue
         ok = [k for k in ks if k > 0]

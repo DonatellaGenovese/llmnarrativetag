@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -36,6 +37,7 @@ import yaml
 
 from . import feedback
 from .artefact import ArtefactBuilder, REGIME_ABSTAIN, REGIME_CAVEAT, additivity_error
+from .checkpoints import atomic_write, fingerprint, locked_run, restore
 from .generator import NarrativeGenerator, load_glossary
 from .llm_client import LLMClient
 from .stats import ReferenceStats
@@ -96,9 +98,8 @@ class Orchestrator:
             self.cfg["llm"] = {**self.cfg["llm"], "reasoning_effort": reasoning_effort}
         if extra_body:
             self.cfg["llm"] = {**self.cfg["llm"], "extra_body": extra_body}
-        # Artefacts are built under a lock (pandas row access and the EBM's
-        # native predict are not promised thread-safe); only the model calls,
-        # which are independent HTTP requests, run concurrently.
+        # The batch prepares artefacts sequentially. Protect direct run_one
+        # calls too, since the EBM does not guarantee thread-safe prediction.
         self._build_lock = threading.Lock()
 
         # Top tagging by default; a config may name a task module that brings
@@ -130,7 +131,7 @@ class Orchestrator:
             raise ValueError(f"llm.retry_mode must be refine or resample, not {self.retry_mode!r}")
         self.refine_temperature = float(self.cfg["llm"].get("refine_temperature", 0.2))
 
-    def run_one(self, df, index: int) -> dict:
+    def _prepare(self, df, index: int) -> dict:
         with self._build_lock:
             record = self.builder.build(df, index)
         artefact, meta = record["artefact"], record["meta"]
@@ -161,14 +162,42 @@ class Orchestrator:
             )
             return out
 
+        # Direct --jets requests can bypass the complete-observable sample.
+        if meta.get("imputed_observables"):
+            raise ValueError(f"Jet {artefact['jet_id']} has imputed observables "
+                             f"{meta['imputed_observables']}. Only measured values can be narrated.")
         caveat = meta["regime"] == REGIME_CAVEAT
         out["prompt_hash"] = self.generator.prompt_hash(artefact, caveat=caveat)
 
         out["retry_mode"] = self.retry_mode
         if self.retry_mode == "refine":
             out["refine_id"] = self.generator.refine_id
+        out["status"] = "pending"
+        return out
+
+    def run_one(self, df, index: int) -> dict:
+        return self._complete(self._prepare(df, index))
+
+    def _complete(self, out, save=None, stop=None):
+        if out["status"] in (STATUS_ABSTAINED, STATUS_OK, STATUS_FAILED):
+            return out
+        artefact = out["artefact"]
+        caveat = out["regime"] == REGIME_CAVEAT
         last_text, last_lines, history = None, [], []
-        for attempt in range(self.max_attempts):
+        # Reconstruct the feedback from completed attempts without calling the
+        # model. Request errors have no text and consume no refinement slots.
+        for previous in out["attempts"]:
+            last_text = previous["completion"]["text"]
+            report = verify(last_text, artefact, glossary=self.glossary,
+                            task=self.task, prompt_id=out["prompt_id"])
+            if report.ok:
+                raise ValueError(f"Unexpected passing attempt on pending jet {out['jet_id']}")
+            last_lines = feedback.failure_lines(report.violations, task=self.task)
+            feedback.update_history(history, last_lines)
+
+        for attempt in range(len(out["attempts"]), self.max_attempts):
+            if stop is not None and stop.is_set():
+                return out
             seed = self.base_seed + attempt
             refining = self.retry_mode == "refine" and attempt > 0 and last_text is not None
             if refining:
@@ -188,12 +217,14 @@ class Orchestrator:
                         artefact, caveat=caveat, seed=seed, temperature=temperature
                     )
             except Exception as exc:  # network, quota, auth
-                out["attempts"].append({"attempt": attempt, "seed": seed, "error": repr(exc)})
+                out.setdefault("request_errors", []).append(
+                    {"attempt": attempt, "seed": seed, "error": repr(exc)}
+                )
                 out["status"] = STATUS_ERROR
                 return out
 
             report = verify(completion.text, artefact, glossary=self.glossary,
-                            task=self.task)
+                            task=self.task, prompt_id=out["prompt_id"])
             record = {
                 "attempt": attempt,
                 "kind": "refine" if refining else "generate",
@@ -212,6 +243,9 @@ class Orchestrator:
                 out["status"] = STATUS_OK
                 out["narrative"] = completion.text
                 return out
+            if save is not None and attempt + 1 < self.max_attempts:
+                out["status"] = "pending"
+                save(out)
             last_text = completion.text
             last_lines = feedback.failure_lines(report.violations, task=self.task)
             feedback.update_history(history, last_lines)
@@ -222,29 +256,74 @@ class Orchestrator:
         return out
 
     def run(self, indices: Sequence[int], out_path: Path, workers: int = 1) -> List[dict]:
-        """Narrate `indices`, `workers` jets at a time.
-
-        Each jet's attempts stay sequential (a refinement needs the previous
-        verdict); jets are independent, so with a served model they run
-        concurrently. The file is written in the order of `indices` whatever
-        the completion order, so it is identical in shape to a sequential run.
-        """
+        """Save each jet independently. Publish the JSONL in sample order."""
         import pandas as pd
 
         df = pd.read_parquet(self.repo / self.cfg["inputs"]["features"])
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        records = []
-        with open(out_path, "w") as fh, ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-            # map() yields in submission order, so records are written in order
-            # as soon as every earlier jet is done.
-            for rec in pool.map(lambda i: self.run_one(df, int(i)), indices):
-                records.append(rec)
-                fh.write(json.dumps(rec) + "\n")
-                fh.flush()
-                n_att = len(rec["attempts"])
+        if len(set(indices)) != len(indices) or any(i < 0 or i >= len(df) for i in indices):
+            raise ValueError("Duplicate or out-of-range sample row")
+        initial = [self._prepare(df, int(i)) for i in indices]
+        if len({r["jet_id"] for r in initial}) != len(initial):
+            raise ValueError("Duplicate jet ID in sample")
+        # Cover the effective CLI overrides, ordered sample, artefacts and gate.
+        # The rendered initial prompt hash does not include the refine template.
+        signature = {
+            "model": self.cfg["llm"]["model"],
+            "backend": self.cfg["llm"]["backend"],
+            "settings": fingerprint(self.cfg["llm"]),
+            "sample": fingerprint(initial),
+            "prompt": self.generator.prompt_id,
+            "refinement": fingerprint(self.generator.refine_template),
+            "verifier": fingerprint([Path(__file__).with_name(name).read_text()
+                                     for name in ("verifier.py", "feedback.py")]),
+        }
+        if signature["backend"] == "vllm":
+            signature["server"] = os.environ.get("VLLM_RUN_SIGNATURE")
+        with locked_run(out_path, signature) as directory:
+            records = restore(directory, initial, self.max_attempts)
+            terminal = (STATUS_OK, STATUS_FAILED, STATUS_ABSTAINED)
+            if out_path.exists():
+                published = [json.loads(line) for line in out_path.read_text().splitlines()]
+                if published != records or any(r["status"] not in terminal for r in records):
+                    raise ValueError(f"{out_path}: output differs from checkpoints")
+                print(f"Already complete: {out_path}")
+                return records
+
+            pending = sum(r["status"] not in terminal for r in records)
+            print(f"{out_path}: {pending}/{len(records)} jets pending generation", flush=True)
+            stop = threading.Event()
+
+            def process(rec):
+                path = directory / f"jet-{rec['row']}.json"
+
+                def save(state):
+                    atomic_write(path, json.dumps(state))
+
+                if stop.is_set() or (rec["status"] in terminal and path.exists()):
+                    return
+                try:
+                    self._complete(rec, save, stop)
+                    save(rec)
+                except BaseException:
+                    # Do not start more requests after a worker or disk failure.
+                    stop.set()
+                    raise
                 print(f"  jet {rec['jet_id']:>7}  {rec['regime']:<7}  {rec['status']:<20} "
-                      f"({n_att} attempt{'s' if n_att != 1 else ''})", flush=True)
-        return records
+                      f"({len(rec['attempts'])} attempts)", flush=True)
+
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                try:
+                    for _ in pool.map(process, records):
+                        pass
+                except BaseException:
+                    stop.set()
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise
+            errors = sum(r["status"] == STATUS_ERROR for r in records)
+            if errors:
+                raise RuntimeError(f"{errors} jet(s) with request errors. Rerun to resume {out_path}")
+            atomic_write(out_path, "".join(json.dumps(r) + "\n" for r in records))
+            return records
 
 
 def summarise(records: List[dict]) -> str:
