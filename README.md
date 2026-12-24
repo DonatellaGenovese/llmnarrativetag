@@ -86,22 +86,41 @@ python -m narrative.gate_top                   # abstention gate, calibrated on 
 python -m narrative.artefact --validate 3000   # offline check, no API key needed
 
 # The jet sample: drawn once, then every model narrates the same jets
-python -m narrative.select_top_jets            # top500_jets.json, by decision x correctness
+BLOCK=uniform500
+JETS=narrative/outputs/top/narratives/${BLOCK}_jets.json
+# Use the saved file. Only create it if absent.
+test -f "$JETS" || python -m narrative.select_top_jets --n 500 --seed 3
+python -m narrative.select_top_jets --check "$JETS"
 
 # Generation: API generators on the login node, vLLM generators on a GPU node
-./scripts/run_generators.sh <block> <jets_file>
-sbatch --export=ALL,MODEL=qwen3.8-27b,BLOCK=<block>,JETS=<jets_file> \
+./scripts/run_generators.sh "$BLOCK" "$JETS"
+sbatch --export=ALL,MODEL=gpt-oss-120b,BLOCK="$BLOCK",JETS="$JETS" \
+    scripts/slurm/vllm_generate.sbatch
+sbatch --gres=gpu:1 --cpus-per-task=8 --mem=120G \
+    --export=ALL,MODEL=qwen3.8-27b,BLOCK="$BLOCK",JETS="$JETS" \
     scripts/slurm/vllm_generate.sbatch
 
 # Pass rates, after the first attempt and after refinement
-python -m narrative.blocks_report --blocks v17 --attempt first
+python -m narrative.blocks_report --blocks "$BLOCK" --attempt first
 ```
 
 Every percentile in an artefact (the tagger's score, the reconstruction, each observable's position and rarity within the other class) is read against distributions built once on the validation split (`inputs.reference`) and frozen; the test jets being explained are never their own reference.
 
 The system abstains when the surrogate takes the other decision. It narrates with a caveat when the surrogate agrees but places the jet far from where the classifier does, more than X percentile points apart in rank. X is calibrated on val as the empirical quantile of that rank difference, over the jets on which the two agree, that leaves 20 % of the narrated jets with a caveat; it is applied unchanged to test. Everything else is narrated in full. `python -m narrative.gate_sensitivity` shows the effect of other targets.
 
-The jet sample is stratified by decision × correctness, so that the tagger's mistakes are represented. The truth label is used only for the design and the analysis: no artefact carries it.
+The uniform500 benchmark draws 500 distinct test jets without replacement
+with NumPy's default_rng (seed 3). The only eligibility requirement is that
+all ten observables are present. Prior pilot membership, labels and model
+outputs do not affect selection. The gate runs after sampling. Abstentions
+stay in the sample and count towards coverage. Delivery rates use only the
+jets admitted by the gate. Truth labels stay in diagnostic metadata.
+
+All generators use the same saved row indices. The offline check reproduces
+the draw and compares jet IDs, diagnostics, regimes and fingerprints of the
+artefacts, gate and reference distributions. Use a separate block and sample
+file for every new draw. Keep uniform500 reports separate from v17 and the
+stratified pilot100. The paper's example figures use the historical top500
+pool independently of benchmark membership.
 
 `blocks_report.py` re-verifies every narrative rather than trusting the verdict each run recorded, since a rate is only a rate if it comes from one contract. With `--attempt final` it also reports how many attempts each delivered narrative took.
 

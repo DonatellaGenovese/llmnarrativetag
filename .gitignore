@@ -35,8 +35,13 @@ surrogate/outputs/
 # text and logs. Regenerable, and they grow with every sweep. The jet sample is
 # the exception: it defines which jets a run covered, so a result is not
 # reproducible without it.
-narrative/outputs/
+narrative/outputs/*
+!narrative/outputs/top/
+narrative/outputs/top/*
+!narrative/outputs/top/narratives/
+narrative/outputs/top/narratives/*
 !narrative/outputs/top/narratives/run100_jets.json
+!narrative/outputs/top/narratives/uniform500_jets.json
 
 # The five extra blocks b1-b5 and the script that produced them. The paper
 # reports the v16 block alone, so these are kept on disk to rebuild the pooled

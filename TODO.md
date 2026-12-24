@@ -125,6 +125,21 @@ are worth reporting.
       [GQ]better (2 of 20 caveat jets on the v17 sample): GQ ranks the logit
       residual, the gate ranks the scores. Check whether narratives contradict.
 - [ ] Commit the work (nothing committed yet; all changes local on branch `anomaly`)
+- [ ] **Before the final run: discuss moving the environments to `uv`**
+      (requested 2026-12-07), for reproducibility. Today there are three
+      stacks: conda `part-surrogate` (`environment.yaml`; FastJet/fjcontrib
+      from conda-forge, loaded through cppyy under `sys.prefix`), the ParT venv
+      (`particle_transformer/.venv`, torch + weaver-core + awkward, unpinned in
+      the README) and the vLLM env (`scripts/setup_vllm.sh`). To discuss:
+      - can FastJet + fjcontrib live without conda (pip `fastjet` wheels, or a
+        pinned source build), or does that env stay conda and the rest go uv;
+      - one `pyproject.toml` with `uv.lock` per stack (core / teacher / vllm),
+        or dependency groups in one project;
+      - torch and vLLM CUDA wheels on Leonardo (driver 535, CUDA 12 index);
+      - update README "Getting Started", the SLURM scripts and
+        `scripts/run_generators.sh` (which activates conda);
+      - check the final numbers do not move: re-run artefacts / verifier tests
+        and compare against the current outputs before the final run.
 - [ ] Larger generation (more blocks) once the evaluation protocol is settled
 - [ ] Compare against the published numbers in a single table (surrogate, verification, judges)
 

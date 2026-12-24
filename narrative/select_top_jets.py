@@ -1,125 +1,115 @@
-"""The jets the top-tagging narratives are written for, stratified by the
-tagger's decision and whether it is right.
+"""Draw the shared uniform TopLandscape test sample and assess fidelity offline.
 
-A random sample (run100_jets.json, used up to v17) mirrors the test set: with
-the tagger at 94% accuracy, 500 random jets hold ~30 mistakes, too few to say
-anything about how the narratives explain a wrong decision. Here the sample is
-drawn per cell of decision x correctness:
-
-    top_correct   tagged top, a top jet
-    qcd_correct   tagged qcd, a QCD jet
-    top_wrong     tagged top, a QCD jet  (false positive)
-    qcd_wrong     tagged qcd, a top jet  (missed top)
-
-Mistakes are over-sampled by design (DESIGN). The decision is the sign of the
-teacher logit, as in the artefact. The truth label is used here, for the design
-and the analysis, and nowhere else: the artefact never carries it.
-
-The gate (narrative/gate_top.py) is applied later by the orchestrator and
-abstains far more often on some cells than on others (test set, seed-42
-teacher: 2% / 7% / 13% / 49% for the four cells above), so the narrated
-sample is less balanced than the drawn one; the expected counts are printed.
-
-Jets already used (the files given with --exclude, by default the v17 sample)
-and jets with a missing observable are left out.
-
-    python -m narrative.select_top_jets
-    python -m narrative.select_top_jets --n 500 --out narrative/outputs/top/narratives/top500_jets.json
+Only rows with all configured observables present are eligible. Prior experiments
+do not affect eligibility. The orchestrator reads row positions from "jets".
+Labels and decisions are recorded separately for diagnostics after the draw.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
-import yaml
 
 from .artefact import load_builder
 
-# Shares of the sample per cell: 60% correct decisions, 40% mistakes.
-DESIGN = {"top_correct": 0.30, "qcd_correct": 0.30, "top_wrong": 0.20, "qcd_wrong": 0.20}
-TRUTH = {0: "top", 1: "qcd"}        # the feature tables' convention (label 1 = QCD)
+REPO = Path(__file__).resolve().parents[1]
+TRUTH = {0: "top", 1: "qcd"}
+METHOD = "uniform_without_replacement"
 
 
-def main() -> None:
-    repo = Path(__file__).resolve().parents[1]
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--config", type=Path, default=repo / "narrative/configs/narrative_top.yaml")
+def draw_rows(observables, n, seed):
+    """Sample row positions independently of labels, scores and the gate."""
+    pool = np.flatnonzero(observables.notna().all(axis=1).to_numpy())
+    if not 0 < n <= len(pool):
+        raise ValueError(f"requested {n} jets from {len(pool)} eligible rows")
+    rows = np.random.default_rng(seed).choice(pool, size=n, replace=False)
+    return sorted(rows.tolist()), len(pool)
+
+
+def make_sample(df, builder, n, seed):
+    rows, eligible = draw_rows(df[builder.obs], n, seed)
+    ids = df["jet_id"].iloc[rows]
+    if ids.isna().any() or not ids.is_unique:
+        raise ValueError("selected rows must identify distinct jets")
+
+    diagnostics = []
+    digest = hashlib.sha256()
+    for i in rows:
+        record = builder.build(df, i)
+        art = record["artefact"]
+        regime = record["meta"]["regime"]
+        # Fingerprint the actual inputs to generation, including abstentions.
+        payload = [i, regime, art]
+        digest.update(json.dumps(payload, sort_keys=True, allow_nan=False).encode())
+        diagnostics.append(dict(row=i, jet_id=art["jet_id"], decision=art["decision"],
+                                truth=TRUTH[df["label"].iat[i]], regime=regime))
+
+    correct = sum(d["decision"] == d["truth"] for d in diagnostics)
+    counts = Counter(d["regime"] for d in diagnostics)
+    return {
+        "method": METHOD, "seed": seed, "n": n, "n_rows": len(df),
+        "eligibility": "All listed observables present", "observables": builder.obs,
+        "n_eligible": eligible, "n_unique": int(ids.nunique()),
+        "jets": rows, "artefacts_sha256": digest.hexdigest(),
+        "predictions": dict(Counter(d["decision"] for d in diagnostics)),
+        "correct": correct, "incorrect": n - correct,
+        "regimes_at_selection": {r: counts[r] for r in ("full", "caveat", "abstain")},
+        "n_narratable": counts["full"] + counts["caveat"],
+        "diagnostics": diagnostics,
+    }
+
+
+def reference_hashes(cfg):
+    files = {
+        "stats": (cfg["outputs"]["stats"], ("meta.json", "grids.npz")),
+        "gate": (cfg["abstention"]["gate"], ("gate.json", "gate_reference.npz")),
+    }
+    return {name: hashlib.sha256((REPO / directory / name).read_bytes()).hexdigest()
+            for directory, names in files.values() for name in names}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--config", type=Path, default=REPO / "narrative/configs/narrative_top.yaml")
     p.add_argument("--n", type=int, default=500)
     p.add_argument("--seed", type=int, default=3)
-    p.add_argument("--exclude", type=Path, nargs="*",
-                   default=[repo / "narrative/outputs/top/narratives/run100_jets.json"])
-    p.add_argument("--out", type=Path, default=None)
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--out", type=Path)
+    mode.add_argument("--check", type=Path, help="Reproduce a saved draw and verify its inputs offline")
     a = p.parse_args()
+    saved = None
+    if a.check:
+        saved = json.loads(a.check.read_text())
+        a.n, a.seed = saved["n"], saved["seed"]
 
-    cfg = yaml.safe_load(a.config.read_text())
-    out = a.out or repo / cfg["outputs"]["narratives"] / f"top{a.n}_jets.json"
-    if out.exists():
-        raise SystemExit(f"{out} exists: the sample is the unit of comparison, delete it on purpose to redraw")
+    builder, cfg, df = load_builder(REPO, a.config)
+    doc = make_sample(df, builder, a.n, a.seed)
+    doc["source"] = {**cfg["inputs"], "gate": cfg["abstention"]["gate"],
+                     "stats": cfg["outputs"]["stats"]}
+    doc["reference_sha256"] = reference_hashes(cfg)
+    if saved is not None:
+        if doc != saved:
+            raise SystemExit(f"{a.check} differs from regenerated sample or pipeline inputs")
+        print(f"Verified {a.check}")
+    else:
+        out = a.out or REPO / cfg["outputs"]["narratives"] / f"uniform{a.n}_jets.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("x") as f:
+            json.dump(doc, f, indent=1)
+            f.write("\n")
+        print(f"Wrote {out}")
 
-    builder, cfg, df = load_builder(repo, a.config)
-    obs = list(builder.obs)
-    ok = ~df[obs].isna().any(axis=1).to_numpy()
-    excluded = set()
-    for f in a.exclude:
-        excluded |= set(json.loads(Path(f).read_text())["jets"])
-    ok[list(excluded)] = False
-
-    t = df["t"].to_numpy(np.float64)
-    decision = np.where(t > 0, "top", "qcd")
-    truth = np.vectorize(TRUTH.get)(df["label"].to_numpy())
-    cell = np.char.add(decision.astype(str), np.where(decision == truth, "_correct", "_wrong"))
-
-    # Integer counts summing to n, largest remainder.
-    raw = {c: a.n * s for c, s in DESIGN.items()}
-    want = {c: int(v) for c, v in raw.items()}
-    for c in sorted(raw, key=lambda c: raw[c] - want[c], reverse=True)[: a.n - sum(want.values())]:
-        want[c] += 1
-
-    rng = np.random.default_rng(a.seed)
-    rows, strata, selection = [], {}, {}
-    for c, n in want.items():
-        pool = np.flatnonzero(ok & (cell == c))
-        if len(pool) < n:
-            raise SystemExit(f"cell {c}: {len(pool)} jets available, {n} wanted")
-        selection[c] = {"taken": n, "available": int(len(pool))}
-        for i in sorted(rng.choice(pool, size=n, replace=False).tolist()):
-            rows.append(int(i))
-            strata[str(i)] = {"row": int(i), "jet_id": int(df["jet_id"].iloc[i]), "cell": c,
-                              "decision": str(decision[i]), "truth": str(truth[i]), "t": round(float(t[i]), 4)}
-
-    # Expected narrated jets: the regime of every drawn jet under the current gate.
-    regimes = {}
-    for i in rows:
-        reg = builder.build(df, i)["meta"]["regime"]
-        strata[str(i)]["regime"] = reg
-        regimes.setdefault(strata[str(i)]["cell"], {}).setdefault(reg, 0)
-        regimes[strata[str(i)]["cell"]][reg] += 1
-
-    doc = {
-        "n": a.n,
-        "seed": a.seed,
-        "n_rows": int(len(df)),
-        "design": want,
-        "selection": selection,
-        "excludes": [str(Path(f).relative_to(repo)) if Path(f).is_absolute() else str(f) for f in a.exclude],
-        "source": {"features": cfg["inputs"]["features"], "gate": cfg["abstention"].get("gate")},
-        "regimes_at_selection": regimes,
-        "jets": rows,
-        "strata": strata,
-    }
-    out.write_text(json.dumps(doc, indent=1))
-
-    print(f"{len(rows)} jets -> {out}")
-    for c in want:
-        r = regimes.get(c, {})
-        print(f"  {c:<12} taken {want[c]:>4} of {selection[c]['available']:>6}   "
-              f"full {r.get('full', 0):>3}  caveat {r.get('caveat', 0):>3}  abstain {r.get('abstain', 0):>3}")
-    narrated = sum(v for r in regimes.values() for k, v in r.items() if k != "abstain")
-    print(f"  narrated (not abstained): {narrated}")
+    print(f"seed {a.seed}, eligible {doc['n_eligible']}/{len(df)}, "
+          f"sampled {a.n}, unique {doc['n_unique']}")
+    print(f"teacher {doc['predictions']}, correct {doc['correct']}, incorrect {doc['incorrect']}")
+    for regime, count in doc["regimes_at_selection"].items():
+        print(f"{regime}: {count} ({count / a.n:.2%})")
+    print(f"Eligible for generation: {doc['n_narratable']}")
 
 
 if __name__ == "__main__":

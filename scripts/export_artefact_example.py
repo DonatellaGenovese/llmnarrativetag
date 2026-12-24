@@ -7,9 +7,9 @@ and the calibrated gate. Nothing is retrained and no narrative is generated.
 Selection, deterministic and written to selection.json:
 
   pool       the `top_correct` stratum of the top500 sample (top500_jets.json):
-             test jets the tagger calls top and that are top. Taking it from
-             the sample means the final run will narrate the same jet, so the
-             paper can show its artefact and its narrative side by side.
+             test jets the tagger calls top and that are top. This historical
+             pool keeps the illustrations reproducible independently of the
+             uniform evaluation sample.
   filters    regime `full` (tagger and surrogate agree, no caveat);
              every number finite;
              among the five leading observables, at least one contribution

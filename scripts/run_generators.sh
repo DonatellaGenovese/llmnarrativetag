@@ -36,6 +36,14 @@ CFG=${CFG:-narrative/configs/narrative_top.yaml}
 OUT=$(python -c "import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))['outputs']['narratives'])" "$CFG")
 WORKERS=${WORKERS:-1}
 mkdir -p "$OUT"
+# Keep the uniform benchmark separate from older blocks, including on resume.
+if [[ "$BLOCK" == uniform* || "${JETS##*/}" == uniform*_jets.json ]]; then
+  if [[ "${JETS##*/}" != "${BLOCK}_jets.json" ]]; then
+    echo "Expected ${BLOCK}_jets.json for block $BLOCK" >&2
+    exit 1
+  fi
+  python -m narrative.select_top_jets --config "$CFG" --check "$JETS"
+fi
 N_JETS=$(python -c "import json,sys; print(len(json.load(open(sys.argv[1]))['jets']))" "$JETS")
 
 # name backend model effort extra_body(JSON), one generator per line
