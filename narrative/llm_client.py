@@ -28,7 +28,7 @@ BACKEND_VERTEX = "vertex"
 # Providers that speak the OpenAI chat-completions protocol. One code path
 # serves all of them; only the host, the key and the way reasoning is switched
 # off differ. Called over urllib rather than the openai SDK on purpose: the
-# conda environment here also carries the fitted surrogate stack, and is not
+# core environment here also carries the fitted surrogate stack, and is not
 # worth perturbing for thirty lines of HTTP.
 #
 # `vllm` is a model we serve ourselves on Leonardo (scripts/slurm/vllm_generate.sbatch):

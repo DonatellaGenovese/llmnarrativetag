@@ -41,7 +41,7 @@ MODELS: List[str] = []
 FAMILIES = {
     "Faith": ("wrong_value",),
     "Comp": ("missing_tag",),
-    "Form": ("malformed_tag", "unknown_tag"),
+    "Form": ("malformed_tag", "unknown_tag", "wrong_case"),
     "NoBare": ("untagged_number",),
     "Read": ("wrong_reading",),
 }

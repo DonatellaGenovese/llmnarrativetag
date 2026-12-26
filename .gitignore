@@ -4,7 +4,8 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Environments
-.venv/
+.venv
+.uv/
 venv/
 env/
 particle_transformer/env.sh

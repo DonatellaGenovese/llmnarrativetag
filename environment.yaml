@@ -1,3 +1,4 @@
+# Legacy Conda specification. New setups use uv sync --locked.
 # Environment for Parts 1-4: observables, surrogate, narrative, evaluation.
 #
 # FastJet and fjcontrib come from conda-forge rather than pip: the observables

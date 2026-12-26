@@ -1,0 +1,35 @@
+[project]
+name = "llmnarrativetag-vllm"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "huggingface-hub==2.4.0",
+    "numpy==2.3.5",
+    "torch==2.13.0+cu129",
+    "torchaudio==2.11.0+cu129",
+    "torchvision==0.28.0+cu129",
+    "transformers==5.19.0",
+    "vllm==0.32.0+cu129",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+# Text-only serving on Leonardo. torchcodec loads libnvrtc.so.13 at startup.
+exclude-dependencies = ["torchcodec"]
+
+[tool.uv.sources]
+vllm = { index = "vllm-cu129" }
+torch = { index = "pytorch-cu129" }
+torchaudio = { index = "pytorch-cu129" }
+torchvision = { index = "pytorch-cu129" }
+
+[[tool.uv.index]]
+name = "vllm-cu129"
+url = "https://wheels.vllm.ai/0.32.0/cu129"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
+explicit = true

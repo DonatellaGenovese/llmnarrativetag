@@ -1,8 +1,8 @@
 #!/bin/bash
 # Serve one open-weights generator with vLLM on this node and narrate with it.
 # The server listens on localhost only; the orchestrator calls it from the same
-# job, so no tunnel and no internet are needed. Needs scripts/setup_vllm.sh
-# (env + weights) run first on the login node. Models: scripts/vllm_models.sh.
+# job. Prepare core and vLLM with uv sync --locked and download the pinned
+# weights and tokenizer files before submitting the job.
 #
 # The GPU count must match the model's tensor parallelism; the header below is
 # gpt-oss-120b's (2 GPUs). Override on the command line for the others:
@@ -38,14 +38,19 @@ set -eo pipefail
 PROJECT_DIR="${SLURM_SUBMIT_DIR:-$HOME/llmnarrativetag}"
 cd "$PROJECT_DIR"
 source scripts/vllm_models.sh
-source "$HOME/miniconda3/etc/profile.d/conda.sh"
+# Use the prepared projects offline, including calls made by nested launchers.
+export UV_OFFLINE=1
+unset UV_PROJECT_ENVIRONMENT
+uv sync --locked --check
+uv sync --locked --check --project envs/vllm
+export UV_NO_SYNC=1
 
 MODEL=${MODEL:?set MODEL, e.g. --export=ALL,MODEL=gpt-oss-120b}
 vllm_model "$MODEL"
 CFG=${CFG:-narrative/configs/narrative_top.yaml}
 BLOCK=${BLOCK:-uniform500}
 WORKERS=${WORKERS:-48}
-OUT=$(conda run -n part-surrogate python -c "import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))['outputs']['narratives'])" "$CFG")
+OUT=$(uv run --no-sync python -c "import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))['outputs']['narratives'])" "$CFG")
 
 JETS=${JETS:-$OUT/${BLOCK}_jets.json}
 [ -f "$JETS" ] || { echo "Missing sample: $JETS" >&2; exit 1; }
@@ -72,18 +77,16 @@ PORT=$((20000 + SLURM_JOB_ID % 10000))
 export VLLM_BASE_URL="http://127.0.0.1:$PORT/v1"
 LOG="slurm_logs/vllm-server-$SLURM_JOB_ID.log"
 
-conda activate "$VLLM_ENV"
-VERSIONS=$(python -c "import json, torch, vllm; print(json.dumps({'vllm': vllm.__version__, 'torch': torch.__version__, 'cuda': torch.version.cuda}))")
+VERSIONS=$(uv run --no-sync --project envs/vllm python -c "import json, torch, vllm; print(json.dumps({'vllm': vllm.__version__, 'torch': torch.__version__, 'cuda': torch.version.cuda}))")
 echo "versions: $VERSIONS"
 # Stable across job IDs and ports, specific to the served weights and runtime.
 export VLLM_RUN_SIGNATURE="$REPO@$REV|$TP|$SERVE_ARGS|$VERSIONS"
 echo "### starting vLLM  $(date '+%T')  (log: $LOG)"
 # shellcheck disable=SC2086
-vllm serve "$MODEL_DIR" --served-model-name "$MODEL" --tensor-parallel-size "$TP" \
+uv run --no-sync --project envs/vllm vllm serve "$MODEL_DIR" --served-model-name "$MODEL" --tensor-parallel-size "$TP" \
   --host 127.0.0.1 --port "$PORT" $SERVE_ARGS > "$LOG" 2>&1 &
 SERVER=$!
 trap 'kill $SERVER 2>/dev/null || true; wait $SERVER 2>/dev/null || true' EXIT
-conda deactivate
 
 # Loading ~65-190 GB from /leonardo_work takes minutes; give it up to 40.
 t0=$(date +%s)
@@ -108,7 +111,7 @@ metadata="$OUT/$name.vllm.json"
 if [ -e "$metadata" ]; then
   metadata="$OUT/$name.$SLURM_JOB_ID.${SLURM_RESTART_COUNT:-0}.vllm.json"
 fi
-python3 - "$metadata" <<EOF
+uv run --no-sync python - "$metadata" <<EOF
 import json, sys
 json.dump({"model": "$MODEL", "repo": "$REPO", "revision": "$REV", "tensor_parallel": $TP,
            "serve_args": "$SERVE_ARGS", "versions": $VERSIONS, "node": "$(hostname)",
@@ -121,10 +124,9 @@ g0=$(date +%s)
 if [ "${TEST:-0}" = "1" ]; then
   # Three jets of the shared sample, all at once: checks the contract end to end
   # and measures the speed the block estimate is made from.
-  conda activate part-surrogate
   export PYTHONPATH="$PROJECT_DIR"
-  rows=$(python -c "import json,sys; print(' '.join(map(str, json.load(open(sys.argv[1]))['jets'][:3])))" "$JETS")
-  gen=$(python - "$CFG" "$MODEL" <<'EOF'
+  rows=$(uv run --no-sync python -c "import json,sys; print(' '.join(map(str, json.load(open(sys.argv[1]))['jets'][:3])))" "$JETS")
+  gen=$(uv run --no-sync python - "$CFG" "$MODEL" <<'EOF'
 import json, sys, yaml
 g = next(g for g in yaml.safe_load(open(sys.argv[1]))["generators"] if g["name"] == sys.argv[2])
 args = ["--backend", g["backend"], "--model", g["model"]]
@@ -135,9 +137,9 @@ if g.get("extra_body"):
 print(json.dumps(args))
 EOF
 )
-  mapfile -t gen_args < <(python -c "import json,sys; print('\n'.join(json.loads(sys.argv[1])))" "$gen")
+  mapfile -t gen_args < <(uv run --no-sync python -c "import json,sys; print('\n'.join(json.loads(sys.argv[1])))" "$gen")
   # shellcheck disable=SC2086
-  python -m narrative.orchestrator --config "$CFG" "${gen_args[@]}" --jets $rows \
+  uv run --no-sync python -m narrative.orchestrator --config "$CFG" "${gen_args[@]}" --jets $rows \
     --workers 3 --out "$OUT/$name.jsonl"
 else
   CFG="$CFG" ONLY="$MODEL" WORKERS="$WORKERS" REPORT=0 \
@@ -146,9 +148,7 @@ fi
 secs=$(( $(date +%s) - g0 ))
 
 # Speed, from the token counts every completion records.
-# (Not `conda run`: it does not pass a heredoc through on stdin.)
-conda activate part-surrogate
-python - "$OUT/$name.jsonl" "$secs" <<'EOF'
+uv run --no-sync python - "$OUT/$name.jsonl" "$secs" <<'EOF'
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 u = [a["completion"]["usage"] for r in rows for a in r["attempts"] if "completion" in a]

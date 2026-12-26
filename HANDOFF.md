@@ -1,4 +1,33 @@
-# Handoff — llmnarrativetag (state at 2026-11-13, evening)
+# Handoff — llmnarrativetag
+
+## Migration status on 2026-12-25
+
+Run commands from the repository root with uv run --locked. Select
+envs/part or envs/vllm with --project for the other two stacks. The current
+.venv links point to $WORK/$USER/llmnarrativetag_data/uv/{core,part,vllm}.
+Submit the jobs in scripts/slurm directly from the repository root after
+creating slurm_logs/. The jobs check the required environments offline.
+For fresh installs use the uv sync commands in the README on the login node.
+The uniform500 artefacts match and all 5,000 observable values agree exactly
+with the saved feature table. The login node has no GPU. Submit
+`sbatch scripts/slurm/check_uv.sbatch` to check CUDA and vLLM without generation.
+
+The uniform500 experiments are pending. Select the top three generators
+after the deterministic results. Finalize human validation and review the
+rubrics before launching LLM judges. No generation or judge runs are authorized yet.
+
+## API generation on Leonardo
+
+From the repository root, preview the frozen sample and targets for free with
+`DRY_RUN=1 ./scripts/run_generators.sh uniform500`. Once paid generation is
+authorized, `sbatch scripts/slurm/api_generate.sbatch` runs one serial task
+per model, one at a time, with four hours per task. The default block is
+`uniform500`. For a single model, use `sbatch --array=2 scripts/slurm/api_generate.sbatch`.
+Indices 0, 1 and 2 select Gemini Flash, Gemini Flash-Lite and DeepSeek Flash
+respectively. Logs go to `slurm_logs/api-gen-<array_id>_<index>.out`.
+The two vLLM models still use the separate GPU job.
+
+## Historical notes from 2026-11-13
 
 For a new session picking up this work. Repo `~/llmnarrativetag` on CINECA
 Leonardo (user `dgenoves`), branch `anomaly`, **nothing committed** (commit only
@@ -13,7 +42,7 @@ when asked). User writes in Italian; code comments in English. See also
   Keys in `~/.deepseek_key`, `~/.mistral_key` (~12 € credit left), Vertex via
   `~/.gcp/vertex_env.sh`; Meta key not created yet (`~/.meta_key`). Anthropic
   credit exhausted. Never print keys.
-- Envs: `conda activate part-surrogate` + `export PYTHONPATH=$PWD`.
+- Environments migrated to uv. See the current instructions above.
 - vLLM jobs: `sbatch --export=ALL,MODEL=..,BLOCK=..,JETS=..[,CFG=..] scripts/slurm/vllm_generate.sbatch`;
   **qwen3.8-27b needs `--gres=gpu:1 --cpus-per-task=8 --mem=120G`** (it fails on 2 GPUs).
 

@@ -1,14 +1,13 @@
 #!/bin/bash
 # Download vLLM model weights from a serial-partition node instead of the login
 # node, so a long transfer is not at the mercy of the login node's process
-# limits or of the ssh session. Writes to $WORK only (scripts/vllm_models.sh).
+# limits or of the ssh session. See scripts/vllm_models.sh for storage paths.
 #
 #   sbatch --export=ALL,MODELS="gpt-oss-120b" scripts/slurm/vllm_download.sbatch
 #   sbatch --export=ALL,MODELS=qwen3.8-27b scripts/slurm/vllm_download.sbatch
 #
-# Needs the environment first (scripts/setup_vllm.sh env, on the login node).
-# If this partition turns out to have no internet the job says so at once, and
-# the download goes back to the login node with nohup (see setup_vllm.sh).
+# Needs the environment first (uv sync --locked --project envs/vllm).
+# If this partition has no internet access, download on the login node instead.
 
 #SBATCH --job-name=vllm-download
 #SBATCH --account=IscrC_XJET-HEP
@@ -22,6 +21,11 @@
 
 set -eo pipefail
 cd "${SLURM_SUBMIT_DIR:-$HOME/llmnarrativetag}"
+# Use the prepared projects offline, including calls made by nested launchers.
+export UV_OFFLINE=1
+unset UV_PROJECT_ENVIRONMENT
+uv sync --locked --check --project envs/vllm
+export UV_NO_SYNC=1
 MODELS=${MODELS:?set MODELS, e.g. --export=ALL,MODELS=gpt-oss-120b}
 echo "### $(date '+%F %T')  node $(hostname)  job $SLURM_JOB_ID  models $MODELS"
 curl -sSfI --max-time 20 https://huggingface.co > /dev/null \

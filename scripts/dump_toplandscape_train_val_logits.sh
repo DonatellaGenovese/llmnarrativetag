@@ -12,7 +12,6 @@ set -eo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "$HERE/../particle_transformer"
 source env.sh
-source .venv/bin/activate
 
 # Weaver names each training run after its start time, so pass the checkpoint
 # explicitly or let this pick the only one there is.
@@ -39,7 +38,7 @@ run_one () {
   local infile="$2"
   local outfile="$3"
   echo "=== Predicting $split ==="
-  python "$HERE/predict_TopLandscape_logits.py" \
+  uv run --locked --project ../envs/part python "$HERE/predict_TopLandscape_logits.py" \
     --data-test "$infile" \
     --data-config "$CFG" \
     --network-config "$NET" \

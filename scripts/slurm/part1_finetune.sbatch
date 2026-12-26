@@ -30,12 +30,16 @@ set -eo pipefail
 REPO="${SLURM_SUBMIT_DIR:-$HOME/llmnarrativetag}"
 cd "$REPO/particle_transformer"
 source env.sh
-source .venv/bin/activate
+# Use the prepared projects offline, including calls made by nested launchers.
+export UV_OFFLINE=1
+unset UV_PROJECT_ENVIRONMENT
+uv sync --locked --check --project ../envs/part
+export UV_NO_SYNC=1
 
 echo "### $(date '+%F %T')  node $(hostname)  job $SLURM_JOB_ID"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
-python -c "import torch; print('torch', torch.__version__, '| cuda available:', torch.cuda.is_available())"
-python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 'no GPU visible to torch')"
+uv run --no-sync --project ../envs/part python -c "import torch; print('torch', torch.__version__, '| cuda available:', torch.cuda.is_available())"
+uv run --no-sync --project ../envs/part python -c "import torch, sys; sys.exit(0 if torch.cuda.is_available() else 'no GPU visible to torch')"
 
 # --- fine-tune -------------------------------------------------------------
 # 20 epochs, lr 1e-4 on the backbone and 50x on the new head, from ParT_kin.pt:
@@ -65,7 +69,7 @@ echo "### logits train + val  $(date '+%T')"
 # --- manifest --------------------------------------------------------------
 echo "### manifest  $(date '+%T')"
 LOG=$(ls -t logs/TopLandscape_ParT-FineTune_*"${COMMENT}".log | head -1)
-python "$REPO/scripts/write_run_manifest.py" "$RUN" --seed "$SEED" --log "$LOG" \
+uv run --no-sync --project ../envs/part python "$REPO/scripts/write_run_manifest.py" "$RUN" --seed "$SEED" --log "$LOG" \
   --command "SEED=$SEED COMMENT=$COMMENT ./train_TopLandscape.sh ParT-FineTune kin  (job $SLURM_JOB_ID)"
 
 echo "### done  $(date '+%F %T')"

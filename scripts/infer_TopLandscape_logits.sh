@@ -41,7 +41,7 @@ esac
 outdir="$(dirname "$ckpt")/predict_output"
 mkdir -p "$outdir"
 
-python "$HERE/predict_TopLandscape_logits.py" \
+uv run --locked --project ../envs/part python "$HERE/predict_TopLandscape_logits.py" \
   --data-test "${DATADIR}/test_file.parquet" \
   --data-config data/TopLandscape/top_kin_predict.yaml \
   --network-config "$modelopts" \

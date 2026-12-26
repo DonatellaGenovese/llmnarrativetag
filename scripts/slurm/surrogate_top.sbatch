@@ -41,8 +41,11 @@
 set -eo pipefail
 REPO="${SLURM_SUBMIT_DIR:-$HOME/llmnarrativetag}"
 cd "$REPO"
-source "$HOME/miniconda3/etc/profile.d/conda.sh"
-conda activate part-surrogate
+# Use the prepared projects offline, including calls made by nested launchers.
+export UV_OFFLINE=1
+unset UV_PROJECT_ENVIRONMENT
+uv sync --locked --check
+export UV_NO_SYNC=1
 export PYTHONPATH="$REPO"
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 
@@ -76,14 +79,16 @@ OBS_FROM=${OBS_FROM:-surrogate/outputs/top_unseeded/features}
 if [ "$OBS_FROM" != "none" ]; then
   echo "### features: observables from $OBS_FROM, teacher columns from this run  $(date '+%T')"
   for s in train val test; do
-    python -m surrogate.swap_teacher --features "$OBS_FROM/features_${s}.parquet" \
+    uv run --no-sync python -m surrogate.swap_teacher --features "$OBS_FROM/features_${s}.parquet" \
       --pred-parquet "${PREDF[$s]}" --out "$OUT/features/features_${s}.parquet"
   done
 else
+  # Build the shared cppyy header once before starting the three processes.
+  uv run --no-sync python -c 'from surrogate.observables_top import TopObservableComputer; TopObservableComputer()'
   # FastJet, three splits at once (one jet at a time, ~300 jets/s each).
   pids=()
   for s in train val test; do
-    python -m surrogate.build_features_top \
+    uv run --no-sync python -m surrogate.build_features_top \
       --data-parquet $DATA/${s}_file.parquet --pred-parquet "${PREDF[$s]}" \
       --out "$OUT/features/features_${s}.parquet" --config surrogate/configs/top_basis.yaml \
       > slurm_logs/features_${s}_${SLURM_JOB_ID}.log 2>&1 &
@@ -95,7 +100,7 @@ else
   done
 fi
 echo "### features done  $(date '+%T')"
-OUT=$OUT python - <<'EOF'
+OUT=$OUT uv run --no-sync python - <<'EOF'
 import os, pandas as pd
 for s in ("train", "val", "test"):
     d = pd.read_parquet(f"{os.environ['OUT']}/features/features_{s}.parquet")
@@ -105,20 +110,20 @@ EOF
 
 # --- surrogates ----------------------------------------------------------------
 echo "### surrogates  $(date '+%T')"
-python -m surrogate.train_surrogates_top \
+uv run --no-sync python -m surrogate.train_surrogates_top \
   --train "$OUT/features/features_train.parquet" \
   --val "$OUT/features/features_val.parquet" \
   --test "$OUT/features/features_test.parquet" \
   --out-dir "$OUT/models"
 
 echo "### classifier metrics  $(date '+%T')"
-python -m surrogate.eval_classifier_metrics \
+uv run --no-sync python -m surrogate.eval_classifier_metrics \
   --predictions "$OUT/models/test_predictions.parquet" \
   --model-dir "$OUT/models"
 
 if [ "${SEED_VARIANCE:-0}" = "1" ]; then
   echo "### seed variance (5 model seeds, this teacher)  $(date '+%T')"
-  python -m surrogate.seed_variance --feat-dir "$OUT/features" --out-dir "$OUT/seed_variance"
+  uv run --no-sync python -m surrogate.seed_variance --feat-dir "$OUT/features" --out-dir "$OUT/seed_variance"
 fi
 
 echo "### done  $(date '+%F %T')"

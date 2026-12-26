@@ -145,8 +145,7 @@ generators:
      extra_body: {chat_template_kwargs: {enable_thinking: false}}}
   # Qwen3.8-Flash-Next was tried and dropped (2026-11-11): it needs a whole
   # node and its test sat in the queue for hours; the 27B is enough.
-# The `vllm` generators run only inside scripts/slurm/vllm_generate.sbatch (the
-# server is on the GPU node); scripts/run_generators.sh on the login node skips them.
+# The API launcher skips vLLM models unless explicitly selected with ONLY.
 
 outputs:
   stats: narrative/outputs/top/reference_stats_val

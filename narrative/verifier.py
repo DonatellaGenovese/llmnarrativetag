@@ -15,14 +15,15 @@ What this establishes and what it does not:
     were honoured. Those are interpretive, they need Part 4, and no regex
     settles them.
 
-Numbers are compared numerically, not as strings: "38" for 38.0 is the same
-claim, while 2.4 for 2.37 is not.
+Decimal equality accepts "38" for 38.0 and rejects 2.4 for 2.37. The
+comparison uses the decimal spelling shown to the narrator, with zero tolerance.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from types import ModuleType
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -39,8 +40,17 @@ from typing import Dict, List, Optional, Sequence, Tuple
 # [other_class] all appeared as tags for the first time. Net on the paired jets,
 # gemini-3.5-flash fell 0.94 -> 0.84, p = 0.022 — the only significant contrast
 # in the ablation, and a regression. The gain landed where it was not needed.
-TAG_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9_]*)\]\s*([+-]?\d+(?:\.\d+)?)\s*\[/\1\]")
-ANY_BRACKET_RE = re.compile(r"\[/?[A-Za-z][A-Za-z0-9_]*\]")
+# Capture the closer independently. In [ZP]72[/Z] the opener identifies
+# the field and the number is tagged. Only the closing name is wrong.
+TAG_NAME = r"[A-Za-z][A-Za-z0-9_]*"
+PAIR_RE = re.compile(
+    rf"\[({TAG_NAME})\]\s*"
+    r"(?:([+-]?\d+(?:\.\d+)?)|([A-Za-z]+(?:-[A-Za-z]+)*))"
+    rf"\s*\[/({TAG_NAME})?\]"
+)
+# Report a bracketed phrase once, and catch individual unmatched brackets too.
+RESIDUAL_BRACKET_RE = re.compile(r"\[[^\[\]\r\n]*\]|[\[\]]")
+TAG_TOKEN_RE = re.compile(rf"\[/?{TAG_NAME}\]")
 DIGIT_RE = re.compile(r"\d")
 
 SCALAR_TAGS = {
@@ -89,9 +99,6 @@ RARITY_BANDS = ((2.0, "extreme"), (10.0, "unusual"), (float("inf"), "ordinary"))
 # per-family rates are what carry the signal. Kept as evidence that a targeted
 # fix and a measurable improvement are different claims.
 SIDE_BANDS = ((25.0, "low"), (75.0, "mid"), (float("inf"), "high"))
-# Hyphenated words parse as words (then are checked like any other), so that a
-# hyphenated reading is a reading rather than a malformed tag.
-WORD_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9_]*)\]\s*([A-Za-z]+(?:-[A-Za-z]+)*)\s*\[/\1\]")
 
 
 def _band(value: float, bands) -> str:
@@ -116,7 +123,7 @@ def side_band(pct: float) -> str:
 
 
 def direction_word(phi: float, decision: str, other_class: str) -> str:
-    """The class a contribution pushes towards."""
+    """Direction tag for the reported phi. Zero follows decision by convention."""
     return decision if phi >= 0 else other_class
 
 
@@ -130,8 +137,8 @@ class Violation:
     kind: str
     detail: str
     tag: Optional[str] = None
-    expected: Optional[float] = None
-    found: Optional[float] = None
+    expected: Optional[int | float] = None
+    found: Optional[Decimal] = None
 
     def __str__(self) -> str:
         return f"[{self.kind}] {self.detail}"
@@ -153,17 +160,17 @@ class VerificationReport:
         return "FAIL: " + ", ".join(f"{k}x{n}" for k, n in sorted(kinds.items()))
 
 
-def expected_values(artefact: dict, task: Optional[ModuleType] = None) -> Dict[str, float]:
-    """Tag name -> the value the narrative must reproduce for it."""
-    expected: Dict[str, float] = {}
+def expected_values(artefact: dict, task: Optional[ModuleType] = None) -> Dict[str, int | float]:
+    """Keep JSON integers and floats distinct so feedback preserves their spelling."""
+    expected: Dict[str, int | float] = {}
     for tag, key in {**SCALAR_TAGS, **getattr(task, "SCALAR_TAGS", {})}.items():
         if key in artefact:
-            expected[tag] = float(artefact[key])
+            expected[tag] = artefact[key]
     for position, f in enumerate(artefact.get("features", []), start=1):
         index = f.get("i", position)
         for prefix, key in PER_FEATURE_TAGS.items():
             if key in f:
-                expected[f"{prefix}{index}"] = float(f[key])
+                expected[f"{prefix}{index}"] = f[key]
     return expected
 
 
@@ -248,22 +255,12 @@ def required_tags(artefact: dict, task: Optional[ModuleType] = None,
     return sorted(list(exp) + [t for t in keep if t not in exp])
 
 
-# A run of characters that could spell a physics name: alphanumerics plus the
-# punctuation that appears inside one. Deliberately includes `.`, so that a
-# decimal number is taken whole and judged whole rather than split into digits
-# that individually look harmless.
-NAME_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_/*^.+-]*")
-
-
-def _normalise_name(text: str) -> str:
-    """A name reduced to its letters and digits, or "" if it has no letter.
-
-    `tau2/tau1`, `tau2/1` and `tau21` do not all reduce to the same string — the
-    first keeps its second `tau` — which is why both the observable name and its
-    glossary label are normalised and matched against.
-    """
-    core = re.sub(r"[^A-Za-z0-9]", "", text)
-    return core if any(c.isalpha() for c in core) else ""
+# Match complete spellings. Dropping punctuation would turn tau3.2 and
+# tau3+2 into tau32 and erase the operators in glossary formulas.
+OBSERVABLE_ALIASES = {
+    "tau21": ("tau2/tau1", "tau2/1", "tau2_1"),
+    "tau32": ("tau3/tau2", "tau3/2", "tau3_2"),
+}
 
 
 def _allowed_literals(artefact: dict, glossary: Optional[dict]) -> List[str]:
@@ -273,14 +270,15 @@ def _allowed_literals(artefact: dict, glossary: Optional[dict]) -> List[str]:
     `tau32` and "energy correlation ratio C2" carry digits that are part of a
     name, not a quantitative claim.
     """
-    out: List[str] = []
-    for f in artefact.get("features", []):
-        out.append(f["name"])
+    names = {f["name"] for f in artefact.get("features", [])}
+    names.update(glossary or {})
+    out = set(names)
+    for name in names:
+        out.update(OBSERVABLE_ALIASES.get(name, ()))
     if glossary:
-        for name, entry in glossary.items():
-            out.append(name)
+        for entry in glossary.values():
             if entry.get("label"):
-                out.append(entry["label"])
+                out.add(entry["label"])
             # Tokens mixing letters and digits anywhere in the glossary: the
             # correlator formulas the narrator is licensed to quote, `e4*e2/e3^2`
             # or `C2`, are names, not measurements. Purely numeric tokens are
@@ -290,9 +288,9 @@ def _allowed_literals(artefact: dict, glossary: Optional[dict]) -> List[str]:
                 for token in (text or "").split():
                     token = token.strip(".,;:()[]")
                     if any(c.isdigit() for c in token) and any(c.isalpha() for c in token):
-                        out.append(token)
+                        out.add(token)
     # Longest first, so `C3_double_b1` is consumed before `C3`.
-    return sorted(set(out), key=len, reverse=True)
+    return sorted(out, key=len, reverse=True)
 
 
 def verify(
@@ -312,33 +310,34 @@ def verify(
     aliases = getattr(task, "WORD_ALIASES", {})
     violations: List[Violation] = []
 
-    # 1. Well-formed tags, and the values they carry.
-    seen: Dict[str, List[float]] = {}
-    for match in TAG_RE.finditer(narrative):
-        tag, raw = match.group(1), match.group(2)
-        value = float(raw)
-        seen.setdefault(tag, []).append(value)
-        if tag not in expected:
+    # 1. Check pair format independently of the value or reading.
+    seen = set()
+    for match in PAIR_RE.finditer(narrative):
+        tag, raw, word, closer = match.groups()
+        if closer != tag:
             violations.append(
-                Violation("unknown_tag", f"{tag!r} is not a field of this artefact", tag=tag)
+                Violation("malformed_tag",
+                          f"[{tag}] closed with [/{closer or ''}], expected [/{tag}]", tag=tag)
             )
-        elif value != expected[tag]:
-            violations.append(
-                Violation(
-                    "wrong_value",
-                    f"{tag} reported as {raw}, artefact says {expected[tag]}",
-                    tag=tag,
-                    expected=expected[tag],
-                    found=value,
+        if raw is not None:
+            value = Decimal(raw)
+            seen.add(tag)
+            if tag not in expected:
+                violations.append(
+                    Violation("unknown_tag", f"{tag!r} is not a field of this artefact", tag=tag)
                 )
-            )
+            elif value != Decimal(str(expected[tag])):
+                violations.append(
+                    Violation(
+                        "wrong_value",
+                        f"{tag} reported as {raw}, artefact says {expected[tag]}",
+                        tag=tag,
+                        expected=expected[tag],
+                        found=value,
+                    )
+                )
+            continue
 
-    # 1b. Word tags: a reading of a number, checked against the rule the prompt
-    # declared. A wrong word here is a claim that inverts or overstates what the
-    # number says — the failure the numeric checks cannot see.
-    for match in WORD_RE.finditer(narrative):
-        tag, word = match.group(1), match.group(2).lower()
-        word = aliases.get(tag, {}).get(word, word)
         if tag not in words:
             if tag in expected:
                 # A correct occurrence elsewhere cannot validate this one.
@@ -350,8 +349,20 @@ def verify(
                     Violation("unknown_tag", f"{tag!r} is not a field of this artefact", tag=tag)
                 )
             continue
-        seen.setdefault(tag, [])
-        if word != words[tag]:
+        seen.add(tag)
+        # Top tagging requires lowercase. Check the reading independently so
+        # "Extreme" can fail Form alone and "Unusual" can fail both metrics.
+        lower = word.lower()
+        if task is None and word != lower:
+            violations.append(
+                Violation(
+                    "wrong_case",
+                    f"{tag} requires lowercase, got {word!r}, the rule gives {words[tag]!r}",
+                    tag=tag,
+                )
+            )
+        reading = aliases.get(tag, {}).get(lower, lower)
+        if reading != words[tag]:
             violations.append(
                 Violation(
                     "wrong_reading",
@@ -371,35 +382,21 @@ def verify(
                 )
 
     # 3. Brackets that did not parse as a tag pair.
-    residual = WORD_RE.sub(" ", TAG_RE.sub(" ", narrative))
-    for stray in ANY_BRACKET_RE.finditer(residual):
+    residual = PAIR_RE.sub(" ", narrative)
+    for stray in RESIDUAL_BRACKET_RE.finditer(residual):
         violations.append(
             Violation("malformed_tag", f"unpaired or malformed tag {stray.group(0)!r}")
         )
 
     # 4. Bare numbers: a quantitative claim the verifier cannot check.
-    stripped = ANY_BRACKET_RE.sub(" ", residual)
+    # Ignore indices in orphan tags like [V04], but keep numbers in [mass 172 GeV].
+    stripped = TAG_TOKEN_RE.sub(" ", residual)
     literals = list(_allowed_literals(artefact, glossary)) + list(extra_literals)
     for literal in literals:
         # Whole tokens only: an observable named `m` must not eat the m of "median".
         stripped = re.sub(
             rf"(?<![A-Za-z0-9_]){re.escape(literal)}(?![A-Za-z0-9_])", " ", stripped
         )
-    # Second pass, on the spelling rather than the string. A narrator may write a
-    # known name a different way — `tau2/1` for `tau21`, whose glossary label is
-    # "N-subjettiness ratio tau2/tau1" — and the exact-match pass above misses it,
-    # charging a bare number for what is a name.
-    #
-    # Matching after normalisation, rather than whitelisting fragments, is what
-    # keeps this safe. Whitelisting `tau2` and `1` separately would let a real
-    # measurement through; requiring the whole token to normalise onto a whole
-    # known name cannot, because every name carries a letter and a bare number
-    # never does. `175.27` normalises to `17527` and `175GeV` to `175GeV`,
-    # neither of which is a name, so both are still caught.
-    known = {n for n in (_normalise_name(x) for x in literals) if n}
-    stripped = NAME_TOKEN_RE.sub(
-        lambda m: " " if _normalise_name(m.group(0)) in known else m.group(0), stripped
-    )
     for line in stripped.splitlines():
         if DIGIT_RE.search(line):
             snippet = line.strip()

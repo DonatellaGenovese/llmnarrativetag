@@ -7,7 +7,7 @@ command differ and neither can be repeated. This fixes them before weaver
 starts, from the environment variable SEED, and then hands the command line to
 weaver unchanged:
 
-    SEED=42 python scripts/weaver_seeded.py --data-train ... (weaver's own args)
+    SEED=42 uv run --locked --project envs/part python scripts/weaver_seeded.py --data-train ... (weaver's own args)
 
 What it covers:
   - python's `random`, numpy's global generator, torch on CPU and every GPU;

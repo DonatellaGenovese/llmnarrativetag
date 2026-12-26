@@ -10,7 +10,7 @@ correct text is, so each line says what was wrong and what to write instead.
 
     FAITHFULNESS   wrong_value, wrong_reading, unknown_tag
     COMPLETENESS   missing_tag
-    FORMAT         malformed_tag, untagged_number   (the tag contract)
+    FORMAT         malformed_tag, wrong_case, untagged_number   (the tag contract)
 
 A task module (narrative.task) adds lines for its own checks through `FEEDBACK`.
 """
@@ -29,6 +29,7 @@ CATEGORY = {
     "unknown_tag": "FAITHFULNESS",
     "missing_tag": "COMPLETENESS",
     "malformed_tag": "FORMAT",
+    "wrong_case": "FORMAT",
     "untagged_number": "FORMAT",
 }
 
@@ -41,7 +42,7 @@ def _line(v: Violation, task: Optional[ModuleType] = None) -> str:
     cat = CATEGORY.get(v.kind, "VERIFICATION")
     if v.kind == "wrong_value":
         fix = f"write [{v.tag}]{_num(v.expected)}[/{v.tag}]"
-    elif v.kind == "wrong_reading":
+    elif v.kind in ("wrong_reading", "wrong_case"):
         m = re.search(r"the rule gives '([^']+)'", v.detail)
         fix = f"write [{v.tag}]{m.group(1)}[/{v.tag}]" if m else "use the word the rule gives"
     elif v.kind == "unknown_tag":

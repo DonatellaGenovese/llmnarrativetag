@@ -5,7 +5,10 @@
 # top-v17 (2026-11-13): band-edge rule reworded ("takes the word above it"
 # could be read as the higher band). Nothing else changed; v17 ran top-v16.
 # top-v18 requires the assigned class in [DEC].
-id: top-v18
+# top-v19 makes matching closing tags explicit.
+# top-v20 allows numerically equivalent decimal representations.
+# top-v21 makes the direction tag convention for zero contributions explicit.
+id: top-v21
 
 system: |
   You are an expert XAI (Explainable AI) Interpreter and Data Narrator. Your
@@ -84,6 +87,20 @@ task: |
 
   # TAGGING (CRITICAL)
 
+  Every opening tag MUST have a matching closing tag with
+  exactly the same name, including all letters and digits.
+  The closing tag is obtained by inserting "/" immediately
+  after the opening bracket.
+
+  Examples:
+    [Z]2.34[/Z]
+    [ZP]72[/ZP]
+    [GP]89[/GP]
+    [V04]0.37[/V04]
+    [DEC]top[/DEC]
+
+  Never shorten, rename or omit a closing tag.
+
   Every number from the artefact MUST be wrapped in a tag, which wraps ONLY the
   number:
 
@@ -98,7 +115,7 @@ task: |
     [R01]number[/R01]            rarity   of that same observable
     [Q01]word[/Q01]              how unusual that rarity is
     [S01]word[/S01]              where the value sits within other_class
-    [D01]word[/D01]              the class that contribution pushes towards
+    [D01]word[/D01]              contribution direction under the sign convention
     [GQ]word[/GQ]              whether this jet is reconstructed better or
                                worse than most
 
@@ -124,9 +141,13 @@ task: |
       above 2, up to 10 -> unusual      above 25, up to 75 -> mid
       above 10          -> ordinary     above 75           -> high
 
-  [D<i>] from `phi`: write the class name itself, either top or qcd. A positive
-  `phi` points at the class the tagger chose, a negative one at the class it
-  did not. On a jet the tagger decided top, an observable with `phi` 1.48 is
+  [D<i>] from `phi`: write the class name itself, either top or qcd. Use
+  `decision` for non-negative `phi` and `other_class` for negative `phi`.
+  When `phi` is zero at the reported precision, [D<i>] follows `decision`
+  by convention only. Do not describe a zero contribution as evidence for
+  either class.
+
+  On a jet the tagger decided top, an observable with `phi` 1.48 is
   written [D04]top[/D04] and one with `phi` -0.37 is written [D05]qcd[/D05].
   On a jet the tagger decided qcd the same two numbers reverse: `phi` 1.48 is
   written [D04]qcd[/D04] and `phi` -0.37 is written [D05]top[/D05].
@@ -173,8 +194,9 @@ task: |
   or anything else, inside square brackets: write names as plain text.
   `[pT]` is a violation; pT is correct.
 
-  Reproduce every number exactly as it appears in the artefact, including its
-  sign and its decimal places. Any number outside a tag is a violation. If you
+  Reproduce every numerical value exactly, preserving its sign and magnitude.
+  Numerically equivalent decimal representations are allowed. Never round or
+  approximate a value. Any number outside a tag is a violation. If you
   need a quantity that is not in the artefact — a count of observables you are
   about to list, an ordinal — write it as a word, never as a digit.
 

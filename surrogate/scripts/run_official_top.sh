@@ -31,17 +31,6 @@ if [[ -z "${PRED_DIR:-}" ]]; then
 fi
 echo "teacher logits: $PRED_DIR"
 
-set +u
-# Resolve conda without assuming an install prefix. `conda info --base` alone
-# is not enough: these scripts are meant to be run detached, where conda is not
-# on PATH, which is exactly when a hardcoded prefix used to be needed.
-_base="${CONDA_EXE:+$(dirname "$(dirname "$CONDA_EXE")")}"
-if [ -z "$_base" ] && command -v conda >/dev/null 2>&1; then _base="$(conda info --base)"; fi
-for _c in "$_base" /opt/miniforge3 "$HOME/miniforge3" "$HOME/miniconda3" "$HOME/anaconda3"; do
-  if [ -n "$_c" ] && [ -f "$_c/etc/profile.d/conda.sh" ]; then . "$_c/etc/profile.d/conda.sh"; break; fi
-done
-command -v conda >/dev/null 2>&1 || { echo "conda not found: set CONDA_EXE"; exit 1; }
-conda activate part-surrogate
 set -u
 
 export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
@@ -56,7 +45,7 @@ build_one () {
     extra=(--max-jets "$MAX_JETS")
   fi
   echo "=== Build features ($split) ==="
-  python -m surrogate.build_features_top \
+  uv run --locked python -m surrogate.build_features_top \
     --data-parquet "$data" \
     --pred-parquet "$pred" \
     --out "$out" \
@@ -87,7 +76,7 @@ extra=()
 if [[ -n "$MAX_JETS" ]]; then
   extra=(--max-jets "$MAX_JETS")
 fi
-python -m surrogate.train_surrogates_top \
+uv run --locked python -m surrogate.train_surrogates_top \
   --train "${OUT}/features/features_train.parquet" \
   --val "${OUT}/features/features_val.parquet" \
   --test "${OUT}/features/features_test.parquet" \

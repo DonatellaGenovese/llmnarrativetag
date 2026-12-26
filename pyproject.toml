@@ -1,0 +1,28 @@
+[project]
+name = "llmnarrativetag"
+version = "0.1.0"
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "anthropic==1.2.0",
+    "awkward==2.13.0",
+    "cppyy==3.5.0",
+    "fastjet==3.5.1.3",
+    "fonttools==4.65.0",
+    "google-genai==2.17.0",
+    "interpret-core==0.7.8",
+    "joblib==1.6.0",
+    "matplotlib==3.10.9",
+    "numpy==2.2.6",
+    "pandas==2.3.3",
+    "pyarrow==25.0.0",
+    "pyyaml==6.0.3",
+    "scikit-learn==1.7.2",
+    "scipy==1.15.2",
+    "tqdm==4.70.0",
+    "vector==1.9.0",
+    "xgboost==3.2.0",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

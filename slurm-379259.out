@@ -1,0 +1,28 @@
+Checking core
+Would use project environment at: .venv
+Resolved 69 packages in 1ms
+Checked 68 packages in 819ms
+Would make no changes
+Checking part
+Would use project environment at: envs/part/.venv
+Resolved 88 packages in 1ms
+Checked 87 packages in 832ms
+Would make no changes
+Checking vllm
+Would use project environment at: envs/vllm/.venv
+Resolved 196 packages in 1ms
+Checked 195 packages in 2.61s
+Would make no changes
+..............................................................
+----------------------------------------------------------------------
+Ran 62 tests in 9.255s
+
+OK
+weaver-core 0.5.4
+torch 2.14.1+cu126 CUDA build 12.6
+NVIDIA A100-SXM-64GB
+vllm 0.32.0+cu129
+torch 2.13.0+cu129 CUDA build 12.9
+NVIDIA A100-SXM-64GB
+FlashInfer kernels are disabled: flashinfer-cubin is not installed and nvcc (CUDA_HOME, CUDA_PATH, PATH or /usr/local/cuda) or ninja (PATH) is missing. Set CUDA_HOME to a CUDA toolkit and put ninja on PATH, or run `vllm download-kernels`.
+0.32.0+cu129
