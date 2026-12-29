@@ -52,6 +52,7 @@ extra_blocks/
 # Judge sweep bookkeeping: resume markers and run logs, not results.
 evaluation/.judges.done
 evaluation/.judges.lock
+evaluation/annotations_uniform500/
 *.log
 
 # OS

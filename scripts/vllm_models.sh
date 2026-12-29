@@ -37,11 +37,10 @@ export FLASHINFER_WORKSPACE_BASE="$VLLM_DATA/cache"
 export VLLM_USE_FLASHINFER_SAMPLER=0
 
 vllm_model() {
-  # Common: prompts are ~6k tokens with the refine history, outputs ~1.5k.
   # Eager safetensors loading: whole files read sequentially. The default
   # (mmap + page-cache prefetch) loaded gpt-oss at ~100 MB/s from $WORK
   # (job 64118833, 626 s for 61 GiB) where a plain sequential read does ~500 MB/s.
-  local common="--max-model-len 16384 --gpu-memory-utilization 0.92 --seed 42 --safetensors-load-strategy eager"
+  local common="--gpu-memory-utilization 0.92 --seed 42 --safetensors-load-strategy eager"
   case "$1" in
     gpt-oss-120b)
       REPO=openai/gpt-oss-120b
@@ -49,7 +48,8 @@ vllm_model() {
       # metal/ and original/ are other formats of the same weights (~130 GB)
       EXCLUDE="metal/* original/*"
       TP=2
-      SERVE_ARGS="$common"
+      # Long refinements can exceed 8192 input tokens. Keep room for 8192 output tokens.
+      SERVE_ARGS="--max-model-len 24576 $common"
       ;;
     qwen3.8-27b)
       REPO=Qwen/Qwen3.8-27B-FP8
@@ -58,7 +58,7 @@ vllm_model() {
       TP=1
       # Thinking is switched off per request (extra_body in the config); the
       # parser keeps any reasoning out of the narrative text all the same.
-      SERVE_ARGS="$common --reasoning-parser qwen3"
+      SERVE_ARGS="--max-model-len 16384 $common --reasoning-parser qwen3"
       ;;
     *)
       echo "unknown vLLM model '$1' (gpt-oss-120b, qwen3.8-27b)" >&2

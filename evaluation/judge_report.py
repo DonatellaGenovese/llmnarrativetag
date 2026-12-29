@@ -9,12 +9,38 @@ import argparse
 import csv
 import json
 import statistics as st
+import sys
 from collections import defaultdict
 from pathlib import Path
 
-from evaluation.ratings import COLUMNS, dimensions, read_key, validate_scores
+from evaluation.ratings import COLUMNS, dimensions, read_key, truncated_judgment, validate_scores
 
 ROOT = Path(__file__).resolve().parent
+JUDGE_SETTINGS = (
+    "judge_backend", "requested_model", "served_model", "model_version",
+    "system_fingerprint", "seed_parameter", "seed", "temperature", "top_p",
+    "max_tokens", "reasoning_effort",
+)
+
+
+def warn_on_setting_changes(votes, rep):
+    """Compare only reported values in accepted votes for the same judge."""
+    for judge, group in sorted(votes.items()):
+        observed = defaultdict(set)
+        for record in group.values():
+            for field in JUDGE_SETTINGS:
+                value = record.get(field)
+                if field == "reasoning_effort" and value is None:
+                    # Older logs only recorded "thinking": "effort=low".
+                    thinking = record.get("thinking") or ""
+                    if isinstance(thinking, str) and thinking.startswith("effort="):
+                        value = thinking.removeprefix("effort=")
+                if isinstance(value, (str, int, float)):
+                    observed[field].add(value)
+        for field, values in observed.items():
+            if len(values) > 1:
+                print(f"WARNING: {judge}, repetition {rep}: multiple {field} values "
+                      f"({', '.join(sorted(map(str, values)))})", file=sys.stderr)
 
 
 def read_verdicts(path: Path, judge=None, rep=0):
@@ -45,6 +71,8 @@ def read_verdicts(path: Path, judge=None, rep=0):
                 raise ValueError(f"inconsistent narrative for {pair}")
             expected.add(pair)
             seen.add(r["judge"])
+            if truncated_judgment(r):
+                continue
             if "verdict" not in r:
                 if "error" not in r:
                     raise ValueError(f"{path}:{i}: missing verdict")
@@ -67,6 +95,7 @@ def read_verdicts(path: Path, judge=None, rep=0):
     if cohort or prompt == "judge-v3":
         if len(expected) != len({m for m, _ in expected}) * len({j for _, j in expected}):
             raise ValueError("incomplete generator groups across jets")
+    warn_on_setting_changes(votes, rep)
     return dict(votes), prompt, cohort, block
 
 
@@ -77,15 +106,31 @@ def by_model(verdicts, dims, latex):
             scores[model][d].append(r["verdict"][d]["score"])
     print(f"{'Model':<25} {'N':>5}  " + "  ".join(f"{COLUMNS[d][2]:<19}" for d in dims))
     body = []
+    summary = []
     for model, cols in sorted(scores.items()):
         n = len(cols[dims[0]])
-        cells = [f"{st.mean(v):.2f} ± {st.stdev(v):.2f}" if n > 1 else f"{v[0]:.2f} ± n/a"
-                 for v in cols.values()]
+        stats = [(st.mean(v), st.stdev(v) if n > 1 else None) for v in cols.values()]
+        cells = [f"{mean:.2f} ± {sd:.2f}" if sd is not None else f"{mean:.2f} ± n/a"
+                 for mean, sd in stats]
+        summary.append([model, n, *(f"{v:.4f}" if v is not None else ""
+                                    for pair in stats for v in pair)])
         print(f"{model:<25} {n:>5}  " + "  ".join(f"{c:<19}" for c in cells))
         body.append(" & ".join([model, str(n), *cells]).replace("±", r"$\pm$") + r" \\")
     if latex:
         print("\n% LaTeX body")
         print("\n".join(body))
+    return summary
+
+
+def export_summary(out, dims, rows):
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "judge_by_model.csv"
+    with path.open("x", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["block", "prompt_id", "cohort", "judge", "rep", "model", "n",
+                         *(f"{d}_{stat}" for d in dims for stat in ("mean", "sd"))])
+        writer.writerows(rows)
+    print(f"Saved {path}")
 
 
 def export(directory, out, votes, prompt, cohort, block, rep):
@@ -140,8 +185,9 @@ def main():
     p.add_argument("--judge", help="Restrict to one judge (default all)")
     p.add_argument("--rep", type=int, default=0, help="One repetition, zero-based")
     p.add_argument("--set", type=Path, default=ROOT / "annotation_set")
-    p.add_argument("--out", type=Path, help="Fresh CSV destination (default SET/results)")
-    p.add_argument("--by-model", action="store_true")
+    p.add_argument("--out", type=Path, help="CSV directory (default SET/results for annotations)")
+    p.add_argument("--by-model", action="store_true",
+                   help="Summarise the full sweep. Add --out DIR to save judge_by_model.csv")
     p.add_argument("--latex", action="store_true")
     args = p.parse_args()
     path = args.input
@@ -156,9 +202,15 @@ def main():
         votes, prompt, cohort, block = read_verdicts(path, args.judge, args.rep)
         print(f"{path.name} | {prompt} | repetition {args.rep}")
         if args.by_model:
+            dims = dimensions(prompt)
+            summary = []
             for name, records in sorted(votes.items()):
                 print(f"\n{name} | {len(records)} narratives")
-                by_model(records, dimensions(prompt), args.latex)
+                rows = by_model(records, dims, args.latex)
+                summary.extend([block or args.block, prompt, cohort, name, args.rep, *row]
+                               for row in rows)
+            if args.out:
+                export_summary(args.out, dims, summary)
         else:
             export(args.set, args.out or args.set / "results", votes, prompt, cohort,
                    block or args.block, args.rep)

@@ -1,4 +1,4 @@
-"""Thin wrapper over google-genai, for Google AI Studio and Vertex AI.
+"""Narrative client for Google Gen AI and OpenAI-compatible endpoints.
 
 Both backends are the same SDK and the same models; they differ only in how the
 client authenticates:
@@ -20,7 +20,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field, asdict
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+
+from .truncation import is_truncated
 
 BACKEND_AISTUDIO = "aistudio"
 BACKEND_VERTEX = "vertex"
@@ -56,10 +59,28 @@ class Completion:
     # What was actually applied, which is not always what was asked: models that
     # reject the field fall back to their default and say so here.
     thinking_budget: Optional[int] = None
-    thinking_control: str = "default"  # "default" | "applied" | "unsupported"
+    thinking_control: str = "default"  # Legacy summary, including backend-specific controls.
+    # model is the requested ID. Keep provider evidence separate from the
+    # release listed in the provider's documentation and local weight revision.
+    served_model: Optional[str] = None
+    model_version: Optional[str] = None
+    system_fingerprint: Optional[str] = None
+    documented_version: Optional[str] = None
+    revision: Optional[str] = None
+    timestamp_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    # Explicit request fields only. An effort of "none" does not establish
+    # whether the provider actually spent any reasoning tokens.
+    thinking_level: Optional[str] = None
+    reasoning_effort: Optional[str] = None
+    enable_thinking: Optional[bool] = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        record = asdict(self)
+        record["truncated"] = is_truncated(record)
+        # Keep usage intact for existing readers. Missing counts remain null.
+        for key in ("thoughts_token_count", "reasoning_chars"):
+            record[key] = self.usage.get(key)
+        return record
 
 
 class LLMClient:
@@ -77,11 +98,15 @@ class LLMClient:
         thinking_budget: Optional[int] = None,
         reasoning_effort: Optional[str] = None,
         extra_body: Optional[Dict[str, Any]] = None,
+        documented_version: Optional[str] = None,
+        revision: Optional[str] = None,
     ):
         if backend not in (BACKEND_AISTUDIO, BACKEND_VERTEX) and backend not in OPENAI_BACKENDS:
             raise ValueError(f"unknown backend {backend!r}")
         self.backend = backend
         self.model = model
+        self.documented_version = documented_version
+        self.revision = revision if backend == "vllm" else None
         self.temperature = temperature
         self.seed = seed
         self.max_output_tokens = max_output_tokens
@@ -219,20 +244,30 @@ class LLMClient:
         # asymmetry is quantified rather than merely declared; never appended to
         # the narrative.
         # (`reasoning_content` is vLLM's name for it.)
-        reasoning = choice["message"].get("reasoning") or choice["message"].get("reasoning_content") or ""
-        if reasoning:
+        message = choice["message"]
+        reasoning = message.get("reasoning")
+        if not reasoning and isinstance(message.get("reasoning_content"), str):
+            reasoning = message["reasoning_content"]
+        if isinstance(reasoning, str):
             usage["reasoning_chars"] = len(reasoning)
 
         return Completion(
-            text=choice["message"].get("content") or "",
+            text=message.get("content") or "",
             model=self.model,
+            served_model=payload.get("model"),
+            model_version=payload.get("model_version"),
+            system_fingerprint=payload.get("system_fingerprint"),
+            documented_version=self.documented_version,
+            revision=self.revision,
             backend=self.backend,
             seed=seed,
             temperature=temperature,
             finish_reason=choice.get("finish_reason"),
             usage={k: v for k, v in usage.items() if v is not None},
-            thinking_budget=self.thinking_budget if control == "applied" else None,
             thinking_control=control,
+            thinking_level=body.get("thinking_level"),
+            reasoning_effort=body.get("reasoning_effort"),
+            enable_thinking=(body.get("chat_template_kwargs") or {}).get("enable_thinking"),
         )
 
     # Transient provider errors are retried with exponential backoff instead of
@@ -331,9 +366,13 @@ class LLMClient:
                 if v is not None:
                     usage[k] = v
 
+        version = getattr(response, "model_version", None)
         return Completion(
             text=response.text or "",
             model=self.model,
+            served_model=getattr(response, "model", None) or version,
+            model_version=version,
+            documented_version=self.documented_version,
             backend=self.backend,
             seed=used_seed,
             temperature=used_temp,
@@ -357,4 +396,6 @@ class LLMClient:
             thinking_budget=llm.get("thinking_budget"),
             reasoning_effort=llm.get("reasoning_effort"),
             extra_body=llm.get("extra_body"),
+            documented_version=llm.get("documented_version"),
+            revision=llm.get("revision"),
         )

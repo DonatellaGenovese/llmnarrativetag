@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+:root{color-scheme:light;--bg:#f4f6f7;--paper:#fff;--ink:#172a38;--muted:#526773;--line:#dce5e9;--accent:#245d71;--accent-dark:#194758;--accent-light:#eaf3f5;--error:#902e2e;--notice:#795619;--radius:14px;--shadow:0 3px 14px rgba(23,42,56,.045)}
+*{box-sizing:border-box} [hidden]{display:none!important} body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;min-height:100vh;display:flex;flex-direction:column} button,input,textarea{font:inherit} button{cursor:pointer} button:disabled{opacity:.55;cursor:not-allowed} :focus-visible{outline:3px solid #6ab3c9;outline-offset:3px} h1,h2,h3,p{margin-top:0} h1{font-size:clamp(1.7rem,3vw,2.4rem);line-height:1.2;letter-spacing:-.035em;margin-bottom:12px} h2{font-size:1.25rem;line-height:1.3;margin-bottom:12px;letter-spacing:-.018em} h3{font-size:1.05rem;line-height:1.35;margin-bottom:8px} p{margin-bottom:14px} p:last-child{margin-bottom:0} .topbar{background:var(--paper);border-bottom:1px solid var(--line)} .topbar-inner{max-width:1450px;padding:18px 28px;margin:auto;display:flex;justify-content:space-between;align-items:center;gap:14px}.brand{display:flex;align-items:center;gap:12px}.brand strong{display:block;font-size:.95rem}.brand-mark{background:var(--accent);color:white;border-radius:10px;font-weight:650;font-size:1.35rem;display:grid;place-items:center;width:42px;height:42px}.eyebrow{display:block;color:var(--accent);font-size:.73rem;font-weight:700;letter-spacing:.11em;text-transform:uppercase;line-height:1.4;margin-bottom:7px}.brand .eyebrow{margin-bottom:1px}.session{display:flex;align-items:center;gap:14px;font-size:.85rem;white-space:nowrap}.shell{max-width:1450px;width:100%;margin:0 auto;padding:32px 28px 48px;flex:1}.narrow{max-width:920px;margin:0 auto}.hero{padding:10px 0 20px}.hero p{color:var(--muted);max-width:740px;font-size:1.05rem}.panel{background:var(--paper);border:1px solid var(--line);border-radius:var(--radius);padding:24px;box-shadow:var(--shadow);margin-bottom:18px}.login-panel{max-width:600px}.login-panel label,.field-label{display:block;font-weight:650;font-size:.9rem;margin-bottom:7px}.login-panel input[type=text]{width:100%;margin-bottom:15px}.primary{border:0;background:var(--accent);color:white;border-radius:9px;padding:11px 20px;font-weight:650;transition:background .15s}.primary:hover:not(:disabled){background:var(--accent-dark)}.text-btn{border:0;background:none;color:var(--accent);font-weight:650;padding:4px 0;text-decoration:underline;text-underline-offset:3px}.full{width:100%}.small{font-size:.84rem;line-height:1.55}.muted{color:var(--muted)}.login-panel .small{margin-top:12px}.message{border:1px solid var(--line);background:var(--paper);padding:11px 14px;border-radius:9px;margin-bottom:16px;font-size:.92rem;overflow-wrap:anywhere}.error{background:#fff5f5;color:var(--error);border-color:#e6baba}.notice{background:#fff9ed;color:var(--notice);border-color:#ead6a9}.status-good{background:#eaf5ee;color:#285d3c;border-color:#c3dfcd}.pipeline{display:flex;align-items:stretch;gap:9px;margin:22px 0;flex-wrap:wrap}.pipe-step{flex:1;min-width:120px;background:var(--accent-light);border:1px solid #d5e5ea;border-radius:10px;padding:13px;display:flex;flex-direction:column;gap:5px}.pipe-step strong{font-size:.88rem;line-height:1.3}.pipe-step small{font-size:.78rem;color:var(--muted);line-height:1.4}.pipe-arrow{align-self:center;color:#718a96;font-weight:bold}.steps{display:grid;gap:10px;margin:16px 0}.steps>div{display:flex;align-items:flex-start;gap:12px}.steps>div>span{display:grid;place-items:center;flex:0 0 29px;height:29px;background:var(--accent-light);color:var(--accent);border-radius:50%;font-weight:700;font-size:.85rem}.steps p{margin:2px 0}details summary{cursor:pointer;font-weight:650;color:var(--accent);padding:5px 0}details[open] summary{margin-bottom:8px}.guidance{border-top:1px solid var(--line);padding-top:12px}.detail-body{font-size:.91rem;line-height:1.6}.detail-body ul{margin:6px 0 0;padding-left:22px}.detail-body li{margin-bottom:8px}.scale-key{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 20px}.scale-key span{display:flex;gap:7px;align-items:center;border:1px solid var(--line);border-radius:7px;padding:5px 9px;font-size:.82rem}.scale-key b{font-size:1rem;color:var(--accent)}.rubric-list{display:grid;gap:14px}.rubric-card{border:1px solid var(--line);border-radius:10px;padding:16px}.rubric-card h3{color:var(--accent)}.rubric-statement{color:var(--muted);font-size:.9rem;margin-bottom:12px}.anchor-table{width:100%;border-collapse:collapse;font-size:.87rem;line-height:1.5}.anchor-table tr:not(:last-child){border-bottom:1px solid var(--line)}.anchor-table td,.anchor-table th{padding:8px 4px;vertical-align:top}.anchor-table .anchor-score{width:28px;font-weight:700;color:var(--accent);text-align:center}.scope-text{font-size:.87rem;color:var(--muted);margin:12px 0 0}.pill{display:inline-block;background:var(--accent-light);color:var(--accent);font-size:.72rem;border-radius:6px;padding:3px 8px;white-space:nowrap;font-weight:650;vertical-align:middle}blockquote{margin:14px 0;padding:13px 17px;border-left:3px solid var(--accent);background:#f3f7f8;border-radius:0 7px 7px 0}.privacy-panel{border-color:#c8dce2}.checkline{display:flex;align-items:flex-start;gap:10px;cursor:pointer;margin:14px 0;font-size:.91rem}.checkline input{accent-color:var(--accent);width:18px;height:18px;flex:0 0 18px;margin:3px 0}.contact{font-size:.9rem;color:var(--muted);overflow-wrap:anywhere}.workspace-heading{display:flex;gap:20px;align-items:flex-end;justify-content:space-between;margin:0 0 22px}.workspace-heading h1{margin-bottom:0}.progress-block{min-width:230px;max-width:340px;width:32%}.progress-label{display:flex;justify-content:space-between;gap:8px;font-size:.83rem;color:var(--muted);margin-bottom:5px}progress{width:100%;height:8px;display:block;accent-color:var(--accent);border:none;overflow:hidden;border-radius:6px;background:#dfe8eb}progress::-webkit-progress-bar{background:#dfe8eb;border-radius:6px}progress::-webkit-progress-value{background:var(--accent);border-radius:6px}progress::-moz-progress-bar{background:var(--accent);border-radius:6px}.workspace{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);align-items:start;gap:22px}.reading-col{position:sticky;top:15px;min-width:0}.section-label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px}.section-label .eyebrow{margin:0}.narrative-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.75;font-size:1rem;max-height:68vh;overflow:auto;padding-right:10px}.narrative-panel{margin-bottom:12px}.help-panel{padding:13px 18px}.scoring-col{min-width:0}.dimension-card{padding:21px;margin-bottom:15px}.dimension-title{display:flex;gap:9px;align-items:center;margin-bottom:8px}.dimension-title h2{margin:0;font-size:1.08rem}.dimension-card .rubric-statement{margin-bottom:10px}.dimension-card details{margin-bottom:15px;border-bottom:1px solid var(--line);padding-bottom:8px}.dimension-card textarea{min-height:65px;resize:vertical;width:100%;margin-bottom:13px}.dimension-card .score-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;border:0;padding:0;margin:0 0 8px}.score-options legend{margin:0 0 7px;font-size:.9rem;font-weight:650}.score-option{position:relative;cursor:pointer;min-width:0}.score-option input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer;inset:0}.score-option span{border:1px solid #cfdce1;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:8px 4px;min-height:72px;line-height:1.2;color:var(--muted);background:#fff}.score-option b{display:block;font-size:1.15rem;color:var(--ink);margin-bottom:4px}.score-option small{font-size:.68rem;line-height:1.25}.score-option input:checked+span{background:var(--accent-light);border:2px solid var(--accent);padding:7px 3px;color:var(--accent)}.score-option input:focus-visible+span{outline:3px solid #6ab3c9;outline-offset:2px}.evidence-box{background:#f7f9fa;padding:12px;border-radius:9px;margin-top:12px}.evidence-box .checkline{margin:5px 0}.evidence-box textarea{margin-bottom:3px}.evidence-box textarea:disabled{background:#e9eef0}.submit-panel{padding:18px}.submit-panel p{margin-bottom:12px}input[type=text],textarea{background:white;border:1px solid #c5d3d9;border-radius:8px;padding:10px 12px;color:var(--ink);line-height:1.5}textarea::placeholder,input::placeholder{color:#7a8b94}.completion-panel{text-align:center;max-width:650px;margin:35px auto;padding:45px 28px}.complete-icon{display:grid;place-items:center;margin:0 auto 18px;background:var(--accent-light);border-radius:50%;width:60px;height:60px;color:var(--accent);font-size:1.6rem}.completion-panel .primary{margin-top:14px}.footer{border-top:1px solid var(--line);color:var(--muted);display:flex;justify-content:space-between;gap:14px;padding:18px 28px;font-size:.76rem;background:white}.field-invalid{border-color:#c84a4a!important}.loading{opacity:.65}.screen-reader-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:850px){.workspace{grid-template-columns:1fr}.reading-col{position:static}.narrative-text{max-height:none;overflow:visible}.shell{padding:24px 18px 36px}.topbar-inner{padding:14px 18px}.panel{padding:19px}.workspace-heading{align-items:flex-start;flex-direction:column;gap:12px}.progress-block{width:100%;max-width:none}.pipeline{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.pipe-arrow{display:none}.pipe-step{min-width:0}.dimension-card{padding:18px}}@media(max-width:450px){.brand strong{font-size:.82rem}.brand-mark{width:34px;height:34px}.session{gap:7px}.session span{display:none}.score-option small{font-size:.62rem}.footer{flex-direction:column;gap:3px}.pipeline{grid-template-columns:1fr}}
+</style>
+
+</head>
+<body data-storage-key="<?= storageKey ?>">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">X</span><div><span class="eyebrow">Research annotation</span><strong>HEP XAI · Narrative evaluation</strong></div></div>
+      <div id="session" class="session" hidden><span id="session-id"></span><button type="button" class="text-btn" id="sign-out">Exit</button></div>
+    </div>
+  </header>
+  <main class="shell">
+    <div id="alert" role="alert" class="message error" hidden></div>
+    <section id="welcome" class="narrow">
+      <div class="hero"><h1>Evaluating XAI narratives in High-Energy Physics</h1><p>Assess the clarity, physical soundness and explanatory quality of natural-language explanations of jet-classification decisions.</p></div>
+      <div class="panel login-panel">
+        <h2>Start or resume your evaluation</h2>
+        <p>Use this link to start your evaluation. A participant ID is assigned automatically; no access code, name or email is required. Completed items are saved after each submission.</p>
+        <form id="login-form">
+          <button type="submit" class="primary" id="login-button">Start or resume evaluation</button>
+        </form>
+        <p class="small muted"><strong>Always reopen this link on the same device, in the same browser and browser profile.</strong> Avoid private browsing and keep site data. A different browser or cleared storage will start a new participant session. Please participate only once.</p>
+        <p id="storage-notice" class="message notice" hidden>Browser storage is unavailable. You can continue in this tab, but closing or reloading it may lose access to your saved progress. Use a regular browser window with site storage enabled if you need to resume later.</p>
+      </div>
+    </section>
+
+    <section id="intro" class="narrow" hidden>
+      <div id="demo-notice" class="message notice" hidden><strong>Demonstration only.</strong> The test items are synthetic, not outputs of the experiment. These ratings must not be used in the paper.</div>
+      <div class="hero"><h1 id="study-title">Project overview</h1><p>Welcome to the human evaluation of explanations for jet classification. Please read the overview and instructions before evaluating any narrative.</p></div>
+      <article class="panel">
+        <h2>Project overview</h2>
+        <p>Deep learning models can distinguish jets originating from hadronic top-quark decays from QCD background jets, but their predictions are difficult to interpret. Our framework translates information about individual model decisions into natural-language explanations.</p>
+        <div class="pipeline" aria-label="Overview of the explanation pipeline">
+          <div class="pipe-step"><strong>Particle Transformer</strong><small>Teacher decision</small></div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-step"><strong>Interpretable surrogate</strong><small>EBM contributions and local fidelity</small></div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-step"><strong>XAI artifact</strong><small>Observables, contributions, values and context</small></div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-step"><strong>LLM narrative</strong><small>Deterministic verification and refinement</small></div>
+        </div>
+        <p>The Particle Transformer (ParT) assigns the jet to a class and produces a score. An interpretable surrogate (EBM) approximates that score using high-level physical observables. The intercept and observable contributions add up to the EBM score before rounding. These contributions explain the approximation. They cannot tell us which observables ParT used internally. A local fidelity assessment determines whether an explanation can be generated and whether a warning is needed. The LLM then converts the structured artifact into a narrative. In the actual study, only narratives that pass deterministic verification are delivered.</p>
+        <p><strong>Your role:</strong> evaluate the aspects that deterministic verification cannot establish, especially the language, the physical interpretation, and how well the narrative explains the decision. You are not asked to predict the true class of the jet.</p>
+      </article>
+      <article class="panel">
+        <h2>Evaluation instructions</h2>
+        <p>You will see one narrative at a time, without verification tags, the source artifact, the glossary, the generating model's identity, or automated ratings. Read the entire narrative. Use your own standard jet-substructure knowledge for the physics dimension.</p>
+        <div class="steps">
+          <div><span>1</span><p><strong>Read</strong> the whole narrative before assigning scores.</p></div>
+          <div><span>2</span><p><strong>Evaluate each dimension independently.</strong> Select the most appropriate score, 0 to 3. You may optionally provide a brief justification (one or two sentences).</p></div>
+          <div><span>3</span><p><strong>Save and continue.</strong> Scores are stored after each item. You can exit and resume using the same link and browser profile, provided site storage is retained. Submitted items are not editable.</p></div>
+        </div>
+        <details open class="guidance"><summary>Important scope and interpretation rules</summary><div id="intro-guidance" class="detail-body"></div></details>
+      </article>
+      <article class="panel">
+        <h2>Evaluation rubric</h2>
+        <p>Apply the same four-point ordinal scale to each of the three dimensions. Each score is anchored to the specific statement and criteria below. The full rubric remains available on every rating screen.</p>
+        <div class="scale-key"><span><b>0</b> Strongly disagree</span><span><b>1</b> Somewhat disagree</span><span><b>2</b> Somewhat agree</span><span><b>3</b> Strongly agree</span></div>
+        <div id="intro-rubric" class="rubric-list"></div>
+      </article>
+      <article class="panel">
+        <h2>Illustrative example <span class="pill">Not scored</span></h2>
+        <p>Example of how to apply the rubric to a specific defect. This invented excerpt is not an experimental item.</p>
+        <blockquote>“The jet has a low tau32 ratio. This shows that the jet has a two-pronged structure.”</blockquote>
+        <p><strong>Physical Soundness:</strong> the second sentence applies an incorrect physical reading of low tau32 to the jet. Under the rubric, one clear physical error corresponds to score 1.</p>
+        <p class="muted small">Do not automatically reduce the Linguistic Realization or Overall Satisfaction score because of this physical error. Assess those dimensions independently, using the whole narrative.</p>
+      </article>
+      <article class="panel privacy-panel">
+        <h2>Participation and data handling</h2>
+        <p>The questionnaire stores a pseudonymous participant identifier, a private browser-session token, narrative identifiers, ratings, optional justifications and submission timestamps. No name or email is requested by the questionnaire. A token stored in your browser lets you resume on the same browser profile. Responses are pseudonymous; this is not a guarantee of anonymity.</p>
+        <p>Do not include names or other personal information in your comments. You may stop at any time. Contact the coordinator for questions about the study, participation, or handling of your ratings.</p>
+        <p id="intro-contact" class="contact"></p>
+        <label class="checkline"><input id="read-instructions" type="checkbox"> <span>I have read the instructions and understand the task.</span></label>
+        <button id="begin" type="button" class="primary" disabled>Begin evaluation</button>
+      </article>
+    </section>
+
+    <section id="rating" hidden>
+      <div class="workspace-heading"><div><h1 id="item-heading">Narrative</h1></div><div class="progress-block"><div class="progress-label"><span id="progress-label"></span><span id="progress-percent"></span></div><progress id="progress" value="0" max="1" aria-label="Completed narratives"></progress></div></div>
+      <div id="rating-demo" class="message notice" hidden>Demo mode — synthetic item, not an experimental narrative.</div>
+      <div class="workspace">
+        <aside class="reading-col">
+          <article class="panel narrative-panel">
+            <div class="section-label"><span class="eyebrow">Narrative text</span><span id="item-id" class="pill"></span></div>
+            <p class="small muted">Read the entire explanation before scoring.</p>
+            <div id="narrative-text" class="narrative-text" tabindex="0"></div>
+          </article>
+          <details class="panel help-panel"><summary>Review evaluation instructions</summary><div id="rating-guidance" class="detail-body"></div></details>
+          <button type="button" class="text-btn" id="show-intro">View project overview &amp; full rubric</button>
+        </aside>
+        <div class="scoring-col">
+          <form id="rating-form" novalidate>
+            <div id="dimensions"></div>
+            <div class="panel submit-panel">
+              <p class="small muted">Only the three scores are required. Justifications are optional. The next item is loaded only after your response has been saved.</p>
+              <div id="form-status" role="status" class="message" hidden></div>
+              <button type="submit" id="submit-rating" class="primary full">Save and continue</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section id="complete" class="narrow" hidden>
+      <div class="panel completion-panel"><div class="complete-icon" aria-hidden="true">✓</div><span class="eyebrow">Evaluation complete</span><h1>Thank you for your contribution.</h1><p id="complete-summary"></p><p>All submitted responses have been saved. You can close this page. If the coordinator invites you to evaluate more narratives, reopen this link on the same device, browser and browser profile.</p><p id="complete-contact" class="contact"></p><button id="finish" type="button" class="primary">Exit questionnaire</button></div>
+    </section>
+  </main>
+  <footer class="footer"><span>Human evaluation · HEP XAI narratives</span></footer>
+  <script>
+'use strict';
+(() => {
+  // Anchors and scope are transcribed from evaluation/judge_prompt_v3.yaml.
+  const SCALE = ['Strongly disagree','Somewhat disagree','Somewhat agree','Strongly agree'];
+  const RUBRIC = [
+    {
+      key:'linguistic_realization', label:'Linguistic Realization',
+      statement:'The explanation is fluent and clearly written: the language is natural, grammatical, and unambiguous.',
+      anchors:[
+        'Disfluent, ungrammatical, or ambiguous enough that meaning is hard to recover.',
+        'Noticeably stilted or ambiguous in places; requires rereading.',
+        'Mostly fluent and clear; minor stiffness or awkward phrasing, nothing that impedes reading.',
+        'Fluent and grammatical throughout; sentences connect smoothly and every statement is unambiguous.'
+      ],
+      scope:'Rate only wording, grammar, flow and unambiguity. If a position/physics high–low juxtaposition is genuinely confusing on first read, that is a fair ambiguity issue here. Do not penalise the repeated sentence shape imposed by the generation task.'
+    },
+    {
+      key:'physical_soundness', label:'Physical Soundness',
+      statement:'The physical interpretations are correct, and they help a physicist see what kind of jet structure lies behind the decision.',
+      anchors:[
+        'Several physical errors, or the physical account of this jet is wrong in its main line.',
+        'One clear physical error, or almost no physical interpretation at all.',
+        'Every physical reading is correct, but the readings stay isolated, one observable at a time, and the reader has to assemble the picture; or at most one loose, imprecise phrasing.',
+        'Every physical reading is correct and applied to this jet consistently with whether the narrative says its value is high or low, and the leading observables are tied together into a physical picture of this jet (e.g. a massive jet with three hard prongs) that makes the decision understandable.'
+      ],
+      scope:'Judge only the physics of the interpretation using standard jet-substructure knowledge. A clear error is a high/low reading incorrectly applied to this jet, wrong physics for an observable (e.g. low tau32 read as two-pronged, or multiplicity treated as the number of hard prongs), or overreach (e.g. claiming as certain that the jet is a top decaying to bW). Saying a value is consistent with or typical of a top decay or QCD radiation is acceptable. The physical account must follow the reported contributions, even if they oppose what physics would suggest. Whether the classifier is correct is out of scope. Do not re-grade fluency.'
+    },
+    {
+      key:'overall_satisfaction', label:'Overall Satisfaction',
+      statement:'Overall, I am satisfied with this explanation: it helped me understand why the model made its decision.',
+      anchors:[
+        'Gives no meaningful understanding of why the decision was made.',
+        'Touches the decision but leaves the reasoning thin: drivers not clearly separated by direction or weight, or the decision asserted more than explained.',
+        'Conveys the main drivers and their directions, but leaves their relative weight unclear, OR never contextualises adequacy.',
+        'Makes clear what drove the decision, how strongly, and how far to trust the decomposition: identifies the drivers and their order of weight, distinguishes contributions towards and against the decision, and conveys adequacy. A jet whose decomposition is weak may be brief and lead with that limitation and still score 3.'
+      ],
+      scope:'Judge only how well the narrative helps the reader understand the model’s decision, given the information and reporting style available. Do not re-grade physics or language. Do not penalise missing predicted-class observable statistics, the absence of computed sums or counterfactuals, a reconstruction gap itself, or brevity where the decomposition is weak. Honestly flagging a weak decomposition improves satisfaction.'
+    }
+  ];
+  const GUIDANCE = [
+    ['Separate the dimensions.', 'Only Physical Soundness assesses the physics of the interpretation. Linguistic Realization and Overall Satisfaction must not re-grade the physical correctness of individual statements. Judge each dimension against its own statement, anchors and scope.'],
+    ['Do not repeat deterministic verification.', 'The actual study includes only successfully verified narratives. Tagged numerical values, required tags and threshold-based descriptors (including the readings for the leading observables) have been checked upstream. Do not re-check them. Jets have passed a fidelity assessment; a reconstruction gap or low adequacy percentile is not itself a narrative defect.'],
+    ['Check which reference population applies.', 'The score percentile ranks the magnitude of the ParT score among reference jets assigned to the same class by ParT. The reconstruction percentile is the percentage of all reference jets with a larger absolute reconstruction error. Higher means a closer fit.'],
+    ['Interpret observable percentiles and rarity.', 'Both refer only to reference jets assigned to the opposite class by ParT. The percentile describes position within that class. Rarity measures how far into either tail the value lies. A smaller rarity percentage means a more unusual value. Do not expect same-class comparisons for individual observables.'],
+    ['Read contributions as part of the EBM approximation.', 'Positive contributions support the assigned class and negative ones favour the opposite class. Their magnitudes matter. An observable may push against the usual physical expectation. The EBM intercept and contributions reconstruct the surrogate score before rounding.'],
+    ['Treat reported zeros as neutral.', 'When a contribution is zero at the reported precision, its direction label follows the assigned class by convention. Accept that label and treat the zero as providing no evidence for either class.'],
+    ['Distinguish position from general physics.', 'A high or low value in the alternative-class distribution describes this jet’s position. A statement such as “low values favour two-pronged structure” describes the observable in general. These can legitimately occur next to each other. Only count a physics error when the wrong reading is applied to this jet. Rarity (extreme, unusual, ordinary) is a separate concept.'],
+    ['Respect the imposed narrative structure.', 'The generation task requires observable-by-observable reporting and similar sentence patterns. Do not penalise that repetition, or the absence of computed sums, ratios, additional comparisons or counterfactuals. Do not expect or reward newly computed arguments.'],
+    ['Interpret the decision, not the ground truth.', 'Assess the narrative’s physical interpretation and how it explains the classifier’s decision. A narrative can correctly explain an incorrect classifier prediction. Statements of compatibility with physical structures are appropriate; unwarranted certainty about the actual decay or unsupported physical details are not.']
+  ];
+  const $ = id => document.getElementById(id);
+  let accessCode = '', browserToken = '', state = null, renderedItemId = null, busy = false, dirty = false, orientationRead = false;
+  const storageKey = document.body.dataset.storageKey;
+
+  function getBrowserToken() {
+    if (browserToken) return browserToken;
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved && /^[a-f0-9]{32}$/.test(saved)) { browserToken = saved; return browserToken; }
+    } catch (err) { /* storage may be blocked in some embedded browsers */ }
+    if (!window.crypto || !window.crypto.getRandomValues) throw new Error('Use a modern browser over HTTPS to start the evaluation.');
+    browserToken = Array.from(window.crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+    try {
+      localStorage.setItem(storageKey, browserToken);
+      if (localStorage.getItem(storageKey) !== browserToken) throw new Error('Not persisted');
+    } catch (err) { $('storage-notice').hidden = false; }
+    return browserToken;
+  }
+  try { const probe = storageKey + ':probe'; localStorage.setItem(probe, '1'); localStorage.removeItem(probe); }
+  catch (err) { $('storage-notice').hidden = false; }
+
+  function node(tag, cls, content) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (content !== undefined) e.textContent = content;
+    return e;
+  }
+  function call(method, ...args) {
+    return new Promise((resolve, reject) => {
+      if (typeof google === 'undefined' || !google.script || !google.script.run) {
+        reject(new Error('Open the deployed Google Apps Script web app. This source file is not a stand-alone questionnaire.')); return;
+      }
+      google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[method](...args);
+    });
+  }
+  function scrollTop() { window.scrollTo({top:0, behavior:'auto'}); }
+  function screen(id, scroll = true) {
+    ['welcome','intro','rating','complete'].forEach(s => { $(s).hidden = s !== id; });
+    if (scroll) scrollTop();
+  }
+  function message(el, text, kind) {
+    el.hidden = !text;
+    el.textContent = text || '';
+    el.className = 'message' + (kind ? ' ' + kind : '');
+  }
+  function failure(err) { return err && err.message ? err.message.replace(/^Exception:\s*/, '') : 'Something went wrong. Please try again or contact the coordinator.'; }
+  function setBusy(flag) {
+    busy = flag;
+    $('login-button').disabled = flag;
+    $('submit-rating').disabled = flag;
+    $('sign-out').disabled = flag;
+    $('finish').disabled = flag;
+    $('begin').disabled = flag || !$('read-instructions').checked;
+    $('show-intro').disabled = flag;
+    $('submit-rating').textContent = flag ? 'Saving…' : 'Save and continue';
+    $('login-button').textContent = flag ? 'Connecting…' : 'Start or resume evaluation';
+  }
+  function anchorTable(dim) {
+    const table = node('table','anchor-table');
+    const caption = node('caption','screen-reader-only',`${dim.label} score anchors`); table.append(caption);
+    const body = node('tbody');
+    for (let score=3; score>=0; score--) {
+      const tr = node('tr'); const heading = node('th','anchor-score',String(score)); heading.scope = 'row';
+      tr.append(heading,node('td','',dim.anchors[score])); body.append(tr);
+    }
+    table.append(body); return table;
+  }
+  function guide(target) {
+    const list = node('ul');
+    GUIDANCE.forEach(([title,text]) => {
+      const item = node('li'); item.append(node('strong','',title), document.createTextNode(' ' + text)); list.append(item);
+    });
+    target.replaceChildren(list);
+  }
+  function fullRubric() {
+    const target = $('intro-rubric');
+    RUBRIC.forEach(dim => {
+      const box = node('div','rubric-card');
+      box.append(node('h3','',dim.label),node('p','rubric-statement',dim.statement),anchorTable(dim),node('p','scope-text',dim.scope)); target.append(box);
+    });
+  }
+  function makeDimension(dim) {
+    const key = dim.key;
+    const card = node('section','panel dimension-card'); card.id = 'card-'+key;
+    const title = node('div','dimension-title'); title.append(node('h2','',dim.label));
+    const details = node('details'); details.append(node('summary','','View rubric description'),anchorTable(dim),node('p','scope-text',dim.scope));
+    const reasonLabel = node('label','field-label','Justification (optional)'); reasonLabel.htmlFor = 'reason-'+key;
+    const reason = node('textarea'); reason.id = 'reason-'+key; reason.rows = 2; reason.maxLength = 3000; reason.required = false; reason.placeholder = 'Explain your assessment of this dimension…';
+    const scores = node('fieldset','score-options'); scores.append(node('legend','','Score'));
+    SCALE.forEach((name,score) => {
+      const lab = node('label','score-option');
+      const radio = node('input'); radio.type='radio'; radio.name='score-'+key; radio.value=String(score); radio.required=true;
+      const box = node('span'); box.append(node('b','',String(score)),node('small','',name));
+      lab.append(radio,box); scores.append(lab);
+    });
+    card.append(title,node('p','rubric-statement',dim.statement),details,scores,reasonLabel,reason); return card;
+  }
+  function renderRating(force = false) {
+    if (!state || !state.item) return renderComplete();
+    if (force || renderedItemId !== state.item.id) {
+      $('dimensions').replaceChildren(...RUBRIC.map(makeDimension));
+      $('narrative-text').textContent=state.item.text;
+      $('narrative-text').scrollTop=0;
+      renderedItemId=state.item.id;
+      dirty=false;
+      message($('form-status'),'');
+    }
+    $('rating-demo').hidden=state.mode !== 'demo';
+    $('item-heading').textContent='Narrative '+state.item.position+' of '+state.total;
+    $('item-id').textContent=state.item.id;
+    $('progress-label').textContent=state.completed+' of '+state.total+' saved';
+    $('progress-percent').textContent=Math.round(100*state.completed/state.total)+'%';
+    $('progress').max=state.total; $('progress').value=state.completed;
+    screen('rating');
+  }
+  function renderComplete() {
+    dirty=false;
+    $('complete-summary').textContent='You have completed '+state.completed+' of '+state.total+' narratives.'+(state.mode==='demo'?' This was a demonstration; these ratings are not experimental data.':'');
+    $('complete-contact').textContent=state.contact?'Study contact: '+state.contact:'';
+    screen('complete');
+  }
+  function renderIntro() {
+    $('study-title').textContent=state.title;
+    $('demo-notice').hidden=state.mode !== 'demo';
+    $('intro-contact').textContent=state.contact?'Study contact: '+state.contact:'';
+    $('read-instructions').checked=orientationRead;
+    $('begin').disabled=!orientationRead || busy;
+    $('begin').textContent=state.completed || renderedItemId?'Return to evaluation':'Begin evaluation';
+    screen('intro');
+  }
+  function getRatings() {
+    const ratings={};
+    for (const dim of RUBRIC) {
+      const key=dim.key, reason=$('reason-'+key), selected=document.querySelector('input[name="score-'+key+'"]:checked');
+      if (!selected) { document.querySelector('input[name="score-'+key+'"]').focus(); throw new Error('Select a score for '+dim.label+'.'); }
+      const score=Number(selected.value);
+      ratings[key]={score,reason:reason.value.trim(),evidence:'',omission:false};
+    }
+    return ratings;
+  }
+  function exit() {
+    if (busy) return;
+    if (dirty && !window.confirm('This item has not been submitted. Exit and discard its unsaved answers?')) return;
+    accessCode=''; state=null; renderedItemId=null; dirty=false; orientationRead=false;
+    $('session').hidden=true; $('session-id').textContent='';
+    $('dimensions').replaceChildren(); $('narrative-text').textContent=''; $('read-instructions').checked=false;
+    message($('alert'),''); message($('form-status'),''); screen('welcome');
+  }
+  $('login-form').addEventListener('submit',async e=>{
+    e.preventDefault(); if (busy) return;
+    message($('alert'),''); setBusy(true);
+    try {
+      const code=getBrowserToken();
+      const next=await call('startStudy',code);
+      accessCode=code; state=next; renderedItemId=null; orientationRead=false; dirty=false;
+      $('session').hidden=false; $('session-id').textContent='Annotator '+state.annotatorId;
+      if (!state.item) renderComplete(); else renderIntro();
+    } catch (err) { message($('alert'),failure(err),'error'); scrollTop(); }
+    finally { setBusy(false); }
+  });
+  $('read-instructions').addEventListener('change',()=> { orientationRead=$('read-instructions').checked; $('begin').disabled=!orientationRead || busy; });
+  $('begin').addEventListener('click',()=> { if (orientationRead && !busy) renderRating(); });
+  $('show-intro').addEventListener('click',()=> { if (!busy) renderIntro(); });
+  $('sign-out').addEventListener('click',exit); $('finish').addEventListener('click',exit);
+  $('rating-form').addEventListener('input',()=>{ dirty=true; });
+  $('rating-form').addEventListener('change',()=>{ dirty=true; });
+  $('rating-form').addEventListener('submit',async e=>{
+    e.preventDefault(); if (busy || !state || !state.item) return;
+    message($('form-status'),'');
+    let ratings; try { ratings=getRatings(); } catch(err) { message($('form-status'),failure(err),'error'); return; }
+    const narrativeId=state.item.id;
+    setBusy(true);
+    // Freeze the active form during the save so the captured payload is unambiguous.
+    const controls=[...$('dimensions').querySelectorAll('input,textarea')];
+    const disabled=controls.map(el=>el.disabled); controls.forEach(el=>{el.disabled=true;});
+    try {
+      state=await call('saveRating',accessCode,{narrativeId,ratings});
+      dirty=false;
+      if (state.item) { renderRating(true); message($('form-status'),'Previous response saved.','status-good'); }
+      else renderComplete();
+    } catch(err) { message($('form-status'),failure(err),'error'); }
+    finally { controls.forEach((el,i)=>{el.disabled=disabled[i];}); setBusy(false); }
+  });
+  window.addEventListener('beforeunload',event=>{ if (dirty || busy) {event.preventDefault(); event.returnValue='';} });
+  guide($('intro-guidance')); guide($('rating-guidance')); fullRubric();
+})();
+</script>
+
+</body>
+</html>

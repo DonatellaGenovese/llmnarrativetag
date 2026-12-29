@@ -1,22 +1,4 @@
-"""Pool the per-block runs into one table, and show the spread across blocks.
-
-Every narrative is re-verified here rather than read from the `violations` field
-the run recorded. The recorded field is whatever the verifier was on disk during
-that run, and blocks generated weeks apart must be scored under one contract or
-the pooled rate is not a rate of anything.
-
-Two views of the same data, answering two different questions:
-
-  pooled      one rate per model over all blocks, with a Wilson interval.
-              This is the estimate.
-  per block   the same rate computed inside each block of 100 jets. This is not
-              a better estimate — disjoint blocks pooled are one larger sample —
-              but it answers "is 100 enough?" by showing rather than arguing.
-
-Blocks scatter by design: at a true rate of 0.96 with ~93 narrated jets per
-block, the block-to-block standard deviation is 2 points, so blocks landing
-between 0.91 and 1.00 is what agreement looks like, not disagreement.
-"""
+"""Re-verify narratives under one contract and report pooled and per-block rates."""
 
 from __future__ import annotations
 
@@ -25,15 +7,16 @@ import json
 import math
 import sys
 from collections import defaultdict
-from math import comb
 from pathlib import Path
 from typing import Dict, List
 
 import yaml
 
+from .checkpoints import atomic_write
 from .generator import NarrativeGenerator, load_glossary
 from .report_validation import read_records, read_sample, validate_run
 from .task import load_task
+from .truncation import is_truncated, truncation_summary
 from .verifier import verify
 
 # Filled from the config's `generators` (or --models) in main().
@@ -50,25 +33,6 @@ FAMILIES = {
 TASK: list = [None]
 
 
-def wilson(k: int, n: int, z: float = 1.96) -> tuple:
-    if n == 0:
-        return (0.0, 0.0)
-    p = k / n
-    d = 1 + z * z / n
-    c = p + z * z / (2 * n)
-    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
-    return ((c - h) / d, (c + h) / d)
-
-
-def mcnemar(b: int, c: int) -> float:
-    """Exact two-sided binomial test on the discordant pairs."""
-    n = b + c
-    if n == 0:
-        return 1.0
-    k = min(b, c)
-    return min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n)
-
-
 def pick_attempt(record: dict, which: str = "final"):
     """The attempt a report reads: `first`, what the model wrote unaided, or
     `final`, the last one made, which under the retry loop is the delivered
@@ -83,7 +47,7 @@ def pick_attempt(record: dict, which: str = "final"):
     return atts[-1]
 
 
-def _score_records(records, glossary, which, *, check_delivery=False):
+def _score_records(records, glossary, which, *, check_delivery=False, task=None):
     """Derive scores and attempts-to-delivery from the same snapshot."""
     scores, delivery = {}, {}
     for r in records:
@@ -99,13 +63,14 @@ def _score_records(records, glossary, which, *, check_delivery=False):
             if "completion" not in att:
                 continue
             rep = verify(att["completion"]["text"], r["artefact"], glossary=glossary,
-                         task=TASK[0], prompt_id=r.get("prompt_id"))
-            if rep.ok and not delivery[jet]:
+                         task=task, prompt_id=r.get("prompt_id"))
+            passed = rep.ok and not is_truncated(att["completion"])
+            if passed and not delivery[jet]:
                 delivery[jet] = k
             if att is selected:
                 kinds = {v.kind for v in rep.violations}
                 scores[jet] = {f: not (kinds & set(ks)) for f, ks in FAMILIES.items()}
-                scores[jet]["TOTAL"] = rep.ok
+                scores[jet]["TOTAL"] = passed
         if check_delivery:
             expected = len(attempts) if r["status"] == "ok" else 0
             if delivery[jet] != expected:
@@ -125,6 +90,12 @@ def attempts_to_pass(path: Path, glossary: dict) -> Dict[int, int]:
     return _score_records(records, glossary, "final")[1]
 
 
+def verified_deliveries(records, glossary, task=None):
+    """Reproduce the strict final report's attempts per delivered narrative."""
+    _, attempts = _score_records(records, glossary, "final", check_delivery=True, task=task)
+    return [k for k in attempts.values() if k > 0]
+
+
 def collect_runs(args, cfg, repo, glossary, run_dirs):
     """Check all requested blocks before printing any scientific result."""
     configured = {g["name"]: g for g in cfg["generators"]}
@@ -140,6 +111,7 @@ def collect_runs(args, cfg, repo, glossary, run_dirs):
     reference = None
     prompt = None
     summaries = []
+    truncations = []
     for blk in args.blocks:
         sample = None
         sample_name = f"{blk}_jets.json"
@@ -190,45 +162,40 @@ def collect_runs(args, cfg, repo, glossary, run_dirs):
                         if args.strict:
                             continue
                 scores, attempts = _score_records(records, glossary, args.attempt,
-                                                  check_delivery=args.strict)
+                                                  check_delivery=args.strict, task=TASK[0])
                 if sample and len(scores) != sample["n_narratable"]:
                     issues.append(f"{filename}: scored {len(scores)} of "
                                   f"{sample['n_narratable']} eligible jets")
                 data[model][blk] = scores
                 delivery[model][blk] = attempts
+                truncations.append(f"  {blk} / {model}  {truncation_summary(records)}")
             except (OSError, KeyError, TypeError, ValueError) as exc:
                 issues.append(f"{filename}: {exc}")
     if args.strict and issues:
         raise SystemExit("Strict report blocked:\n  " + "\n  ".join(issues))
     for issue in issues:
         print(f"WARNING: {issue}", file=sys.stderr)
-    if args.strict:
-        print(f"Validated {len(configured)} generators")
-        for summary in summaries:
-            print(summary)
-    elif summaries:
-        print("PRELIMINARY REPORT")
-    return data, delivery
+    header = ([f"Validated {len(configured)} generators", *summaries] if args.strict
+              else ["PRELIMINARY REPORT"])
+    if truncations:
+        header.extend(["OUTPUT LIMITS (all attempts, including rewrites)", *truncations])
+    return data, delivery, header
 
 
 def main() -> None:
     repo = Path(__file__).resolve().parents[1]
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--config", type=Path, default=repo / "narrative/configs/narrative_top.yaml")
-    p.add_argument("--blocks", nargs="+", default=["v16"],
-                   help="File prefixes to pool; v16 is the 100-jet sample the paper reports")
-    # The extra blocks b1-b5 are kept outside git, in extra_blocks/, so pooling
-    # them with v16 means reading two directories. First match wins.
+    p.add_argument("--blocks", nargs="+", default=["v16"], help="File prefixes to pool")
     p.add_argument("--runs", type=Path, nargs="+", default=None,
                    help="Directories to search for <block>_<model>.jsonl "
                         "(default: the narratives dir from the config)")
     p.add_argument("--models", nargs="+", default=None,
-                   help="Run names to report (default: `generators` in the config). "
-                        "The published v16: gemini-3.5-flash deepseek-v4-flash "
-                        "gemini-3.5-flash-lite gpt-oss-120b")
+                   help="Run names to report (default: `generators` in the config)")
     p.add_argument("--attempt", choices=["first", "final"], default="final",
-                   help="first: the model unaided (the published v16 contract); "
-                        "final: the delivered narrative after the retry loop")
+                   help="Report the first attempt or the last attempt made")
+    p.add_argument("--save", action="store_true",
+                   help="Save a four-decimal text report in the first runs directory")
     p.add_argument("--strict", action="store_true",
                    help="Require a complete uniform sample and matching final runs for all "
                         "configured generators before printing metrics")
@@ -241,90 +208,97 @@ def main() -> None:
     glossary = load_glossary(repo / cfg["glossary"]["path"], require_reviewed=True)
     run_dirs = args.runs or [repo / cfg["outputs"]["narratives"]]
 
-    data, delivery = collect_runs(args, cfg, repo, glossary, run_dirs)
+    data, delivery, header = collect_runs(args, cfg, repo, glossary, run_dirs)
 
     present = [b for b in args.blocks if any(data[m].get(b) for m in MODELS)]
     if not present:
         print("No completed narrative attempts available.")
         return
-    print(f"blocks pooled: {', '.join(present)}   attempt: {args.attempt}\n")
 
-    print("POOLED")
-    head = "".join(f"{f:>8}" for f in list(FAMILIES) + ["TOTAL"])
-    print(f"  {'model':<24}{head}{'95% CI':>16}{'n':>6}")
-    pooled: Dict[str, dict] = {}
-    for model in MODELS:
-        merged = {}
-        for blk, jets in data[model].items():
-            merged.update({(blk, j): v for j, v in jets.items()})
-        if not merged:
-            continue
-        pooled[model] = merged
-        n = len(merged)
-        row = "".join(
-            f"{sum(v[f] for v in merged.values()) / n:>8.2f}" for f in list(FAMILIES) + ["TOTAL"]
-        )
-        k = sum(v["TOTAL"] for v in merged.values())
-        lo, hi = wilson(k, n)
-        print(f"  {model:<24}{row}   [{lo:.2f}, {hi:.2f}]{n:>6}")
+    def render(digits):
+        return "\n".join([*header, *report_lines(data, delivery, present, args, cfg, digits)]) + "\n"
 
-    print("\nTOTAL PER BLOCK  (spread here is sampling noise, not disagreement)")
-    print(f"  {'model':<24}" + "".join(f"{b:>8}" for b in present) + f"{'sd':>8}")
-    for model in MODELS:
-        if model not in pooled:
-            continue
+    print(render(2), end="")
+    if args.save:
+        kind = "report" if args.strict else "preview"
+        filename = f"{'_'.join(args.blocks)}_{kind}_{args.attempt}.txt"
+        atomic_write(run_dirs[0] / filename, render(4))
+
+
+def select_top_three(delivered):
+    """Use exact counts on the same eligible jets in validated final reports."""
+    if len(delivered) < 3:
+        raise ValueError("Automatic selection requires at least three generators")
+    # Once delivery counts tie, the lower sum also gives the lower mean.
+    keys = {model: (-len(ks), -ks.count(1), sum(ks)) for model, ks in delivered.items()}
+    ranked = sorted(keys, key=keys.get)
+    if len(ranked) > 3 and keys[ranked[2]] == keys[ranked[3]]:
+        tied = [m for m in ranked if keys[m] == keys[ranked[2]]]
+        raise ValueError("TOP 3 unresolved, tie at cutoff among " + ", ".join(tied))
+    return ranked[:3]
+
+
+def top_three(delivered):
+    try:
+        return "TOP 3  " + ", ".join(select_top_three(delivered))
+    except ValueError as exc:
+        return str(exc)
+
+
+def report_lines(data, delivery, present, args, cfg, digits):
+    """Format the same verified snapshot for the terminal and the saved report."""
+    models = [m for m in MODELS if any(data[m].values())]
+    yield f"blocks pooled: {', '.join(present)}   attempt: {args.attempt}\n"
+    yield "POOLED"
+    fields = [*FAMILIES, "TOTAL"]
+    yield f"  {'model':<24}" + "".join(f"{f:>8}" for f in fields) + f"{'n':>6}"
+    for model in models:
+        rows = [v for jets in data[model].values() for v in jets.values()]
+        n = len(rows)
+        rates = [sum(v[f] for v in rows) / n for f in fields]
+        row = "".join(f"{r:>8.{digits}f}" for r in rates)
+        yield f"  {model:<24}{row}{n:>6}"
+
+    yield "\nTOTAL PER BLOCK"
+    yield f"  {'model':<24}" + "".join(f"{b:>12}" for b in present) + f"{'sd':>8}"
+    for model in models:
         rates = []
         cells = ""
         for blk in present:
             jets = data[model].get(blk)
             if not jets:
-                cells += f"{'--':>8}"
+                cells += f"{'--':>12}"
                 continue
             r = sum(v["TOTAL"] for v in jets.values()) / len(jets)
             rates.append(r)
-            cells += f"{r:>8.2f}"
+            cells += f"{r:>12.{digits}f}"
         sd = (
             math.sqrt(sum((x - sum(rates) / len(rates)) ** 2 for x in rates) / (len(rates) - 1))
             if len(rates) > 1
             else float("nan")
         )
-        print(f"  {model:<24}{cells}{sd:>8.3f}")
+        yield f"  {model:<24}{cells}{sd:>8.{digits}f}"
 
-    print("\nPAIRED COMPARISONS ON TOTAL  (exact McNemar over the shared jets)")
-    for i, a in enumerate(MODELS):
-        for b in MODELS[i + 1:]:
-            if a not in pooled or b not in pooled:
-                continue
-            keys = sorted(set(pooled[a]) & set(pooled[b]))
-            if not keys:
-                print(f"  {a} vs {b}: no shared jets")
-                continue
-            x = sum(1 for k in keys if pooled[a][k]["TOTAL"] and not pooled[b][k]["TOTAL"])
-            y = sum(1 for k in keys if not pooled[a][k]["TOTAL"] and pooled[b][k]["TOTAL"])
-            pv = mcnemar(x, y)
-            verdict = "significant" if pv < 0.05 else "not significant"
-            print(f"  {a:<24} vs {b:<24}{x:>4}/{y:<4} n={len(keys):<4} p={pv:.4f}  {verdict}")
-
-    # The cost of the refine loop: how many attempts a delivered narrative took.
-    # Only under --attempt final, so the first-attempt report stays as it was.
     if args.attempt != "final":
         return
     max_att = int((cfg.get("llm") or {}).get("max_attempts", 5))
-    print(f"\nATTEMPTS TO DELIVERY  (first attempt that passes, re-verified; "
-          f"mean over the jets delivered within {max_att})")
+    yield f"\nATTEMPTS TO DELIVERY  (mean over the jets delivered within {max_att} attempts)"
     hist_head = "".join(f"{k:>5}" for k in range(1, max_att + 1))
-    print(f"  {'model':<24}{'mean':>6}{'sd':>6}{'deliv':>7}{hist_head}{'fail':>6}")
-    for model in MODELS:
+    yield f"  {'model':<24}{'mean':>8}{'sd':>8}{'deliv':>9}{hist_head}{'fail':>6}"
+    delivered = {}
+    for model in models:
         ks = [k for blk in present for k in delivery[model].get(blk, {}).values()]
-        if not ks:
-            continue
         ok = [k for k in ks if k > 0]
+        delivered[model] = ok
         mean = sum(ok) / len(ok) if ok else float("nan")
         sd = (math.sqrt(sum((k - mean) ** 2 for k in ok) / (len(ok) - 1))
               if len(ok) > 1 else float("nan"))
-        hist = "".join(f"{sum(1 for k in ok if k == i):>5}" for i in range(1, max_att + 1))
-        print(f"  {model:<24}{mean:>6.2f}{sd:>6.2f}{len(ok):>4}/{len(ks):<3}{hist}"
-              f"{sum(1 for k in ks if k == 0):>6}")
+        hist = "".join(f"{ok.count(i):>5}" for i in range(1, max_att + 1))
+        yield (f"  {model:<24}{mean:>8.{digits}f}{sd:>8.{digits}f}{len(ok):>5}/{len(ks):<3}{hist}"
+               f"{len(ks) - len(ok):>6}")
+
+    if args.strict and len(models) >= 3:
+        yield "\n" + top_three(delivered)
 
 
 if __name__ == "__main__":

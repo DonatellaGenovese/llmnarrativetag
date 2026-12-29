@@ -70,6 +70,11 @@ exit 42
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("uv run --locked python -B -m evaluation.judge ", self.commands.read_text())
         self.assertIn("--dry-run", result.stdout)
+        self.assertIn("--judges muse-spark-1.3 --dry-run", result.stdout)
+        self.assertNotIn("--models", result.stdout)
+        result = self.launch("run_judges.sh", "uniform500", DRY_RUN="1", JUDGES="zai-glm-5-3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--judges zai-glm-5-3 --dry-run", result.stdout)
 
     def test_selected_generators_preflight(self):
         script = "scripts/run_generators.sh"
@@ -95,15 +100,16 @@ exit 42
         self.assertFalse(list(home.glob("*.jsonl")))
 
     def test_serial_array_runs_one_configured_generator_per_task(self):
-        models = [("vertex", "gemini-3.5-flash"), ("vertex", "gemini-3.5-flash-lite"),
-                  ("deepseek", "deepseek-flash")]
-        for index, (backend, name) in enumerate(models):
+        models = [("vertex", "gemini-3.5-flash", "gemini-3.5-flash"),
+                  ("vertex", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"),
+                  ("deepseek", "deepseek-flash", "deepseek-v4.1-flash-1214")]
+        for index, (backend, model, name) in enumerate(models):
             with self.subTest(model=name):
                 result = self.launch("scripts/slurm/api_generate.sbatch",
                                      SLURM_ARRAY_TASK_ID=str(index), REPORT="1")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.count("narrative.orchestrator"), 1)
-                self.assertIn(f"--backend {backend} --model {name} ", result.stdout)
+                self.assertIn(f"--backend {backend} --model {model} ", result.stdout)
                 self.assertIn(f"--jets-file {self.sample}", result.stdout)
                 self.assertIn(f"--out {self.sample.parent}/uniform500_{name}.jsonl", result.stdout)
                 self.assertNotIn("narrative.blocks_report", result.stdout)
@@ -119,6 +125,16 @@ exit 42
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("API jobs cannot run vLLM", result.stderr)
         self.assertNotIn("narrative.orchestrator", result.stdout)
+
+    def test_vllm_context_windows(self):
+        for model, window in [("gpt-oss-120b", "24576"), ("qwen3.8-27b", "16384")]:
+            with self.subTest(model=model):
+                result = self.launch("-c", 'source scripts/vllm_models.sh && '
+                                     'vllm_model "$MODEL" && echo "$SERVE_ARGS"', MODEL=model)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                flags = result.stdout.split()
+                self.assertEqual(flags.count("--max-model-len"), 1)
+                self.assertEqual(flags[flags.index("--max-model-len") + 1], window)
 
     def test_gpu_sample_checked_before_probe(self):
         script = "scripts/slurm/vllm_generate.sbatch"

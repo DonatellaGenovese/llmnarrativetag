@@ -5,6 +5,28 @@ The judge reads the narrative only; for each dimension it gives one or two
 sentences of justification, then the score, and quotes the responsible span
 for any score of 0 or 1.
 
+Human annotators score the same three dimensions independently. Only the
+three scores are required. Brief comments are optional. Read each complete
+narrative in the assigned order. The numerical values, required tags and
+threshold-based descriptions have already been checked.
+
+### Interpreting the narrative
+
+ParT assigns the class and produces the original score. The EBM approximates
+that score. Its intercept and observable contributions sum to the EBM score
+before rounding. These contributions do not identify the inputs ParT relied on
+internally.
+
+- The score percentile ranks the score magnitude among reference jets assigned
+  to the same class by ParT.
+- The reconstruction percentile is the percentage of all reference jets with
+  a larger absolute reconstruction error. Higher means a closer fit.
+- Observable percentiles and rarity refer to jets assigned to the opposite class.
+  A smaller rarity percentage indicates a more unusual value in either tail.
+- Positive contributions support the assigned class and negative ones favour
+  the other class. A contribution reported as zero carries no evidence for
+  either class. Its direction follows the assigned class by convention.
+
 ## 1. Linguistic Realization (fluency and clarity)
 
 > "The explanation is fluent and clearly written: the language is natural,

@@ -24,6 +24,14 @@ def dimensions(prompt_id: str):
     raise ValueError(f"unsupported judge prompt {prompt_id!r}")
 
 
+def truncated_judgment(record: dict) -> bool:
+    """Include older logs where the provider's stop reason is the only signal."""
+    reason = record.get("stop") or record.get("finish_reason")
+    return record.get("truncated") is True or str(reason).lower() in {
+        "length", "model_length", "max_tokens", "model_context_window_exceeded",
+    }
+
+
 def validate_scores(verdict: dict, dims) -> None:
     for d in dims:
         field = verdict.get(d) if isinstance(verdict, dict) else None

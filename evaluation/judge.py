@@ -3,9 +3,9 @@
 The default rubric is judge-v3. Each judge sees only the narrative with its
 tags removed. Keep the same input for human annotators when measuring agreement.
 
-Default judges are zai-glm-5-3 via Mistral (MISTRAL_API_KEY or ~/.mistral_key)
-and muse-spark-1.3 via Meta (META_API_KEY or ~/.meta_key). Use --dry-run to
-inspect the selection before making API calls.
+The default judge is muse-spark-1.3 via Meta (META_API_KEY or ~/.meta_key).
+Optionally select zai-glm-5-3 via Mistral (MISTRAL_API_KEY or ~/.mistral_key).
+Use --dry-run to inspect the selection before making API calls.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -24,8 +25,11 @@ import yaml
 
 from narrative.generator import NarrativeGenerator, load_glossary
 from narrative.report_validation import read_records, read_sample, validate_run
+from narrative.truncation import is_truncated
 
-from evaluation.ratings import DIMENSIONS, LEGACY_DIMENSIONS, text_digest, validate_scores
+from evaluation.ratings import (
+    DIMENSIONS, LEGACY_DIMENSIONS, text_digest, truncated_judgment, validate_scores,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = REPO / "narrative/configs/narrative_top.yaml"
@@ -58,7 +62,11 @@ JUDGES = {
                                    "reasoning": "minimal", "reasoning_effort": "minimal",
                                    "min_max_tokens": 8000},
 }
-DEFAULT_JUDGES = ["zai-glm-5-3", "muse-spark-1.3"]
+# Muse belongs to a different model family from each narrative generator.
+DEFAULT_JUDGES = ["muse-spark-1.3"]
+JUDGE_SEED = 42
+# Meta still accepts the deprecated best-effort seed on Chat Completions.
+SEED_FIELDS = {"meta": "seed", "mistral": "random_seed"}
 
 
 def read_key(env: str, path: str) -> str:
@@ -118,7 +126,11 @@ def call_anthropic(system: str, prompt: str, model: str, max_tokens: int = 2000)
     )
     text = "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
     return {"text": text, "usage": {"in": r.usage.input_tokens, "out": r.usage.output_tokens},
-            "stop": r.stop_reason, "thinking": "disabled"}
+            "stop": r.stop_reason, "thinking": "disabled",
+            "temperature": None, "top_p": None, "seed": None, "seed_parameter": None,
+            "served_model": getattr(r, "model", None),
+            "model_version": getattr(r, "model_version", None),
+            "system_fingerprint": getattr(r, "system_fingerprint", None)}
 
 
 def call_mistral(system: str, prompt: str, model: str, max_tokens: int = 2000,
@@ -147,6 +159,8 @@ def call_mistral(system: str, prompt: str, model: str, max_tokens: int = 2000,
         "top_p": 1,
         "max_tokens": max_tokens,
     }
+    seed_field = SEED_FIELDS[provider]
+    body[seed_field] = JUDGE_SEED
     if effort is not None:
         body["reasoning_effort"] = effort
     req = urllib.request.Request(
@@ -178,14 +192,16 @@ def call_mistral(system: str, prompt: str, model: str, max_tokens: int = 2000,
     if thinking_chars:
         usage["thinking_chars"] = thinking_chars
     return {"text": text, "usage": usage, "stop": choice.get("finish_reason"),
-            "thinking": f"effort={effort}" if effort else "default"}
+            "thinking": f"effort={effort}" if effort else "default",
+            "temperature": body["temperature"], "top_p": body["top_p"],
+            "seed": body[seed_field], "seed_parameter": seed_field,
+            "served_model": d.get("model"), "model_version": d.get("model_version"),
+            "system_fingerprint": d.get("system_fingerprint")}
 
 
 def call_meta(system: str, prompt: str, model: str, max_tokens: int = 2000,
               effort: Optional[str] = None) -> dict:
-    """Meta's Model API (Muse), OpenAI-style. The base URL is taken from the
-    secondary sources available on 2026-11-13; override it with META_BASE_URL
-    if Meta's own docs say otherwise."""
+    """Meta Model API Chat Completions, with an optional base URL override."""
     base = os.environ.get("META_BASE_URL", "https://api.meta.ai/v1").rstrip("/")
     return call_mistral(system, prompt, model, max_tokens, effort,
                         url=f"{base}/chat/completions", key_env="META_API_KEY",
@@ -195,9 +211,7 @@ def call_meta(system: str, prompt: str, model: str, max_tokens: int = 2000,
 def judge_one(narrative: str, judge: str, prompt: dict, max_tokens: int) -> dict:
     spec = JUDGES[judge]
     task = prompt["task"].replace("{narrative}", narrative)
-    # Reasoning tokens come out of the same budget as the verdict, so a judge
-    # that cannot switch reasoning off is given a floor high enough that the
-    # JSON is never cut short.
+    # Reasoning and verdict share a budget. A minimum reduces truncation risk.
     max_tokens = max(max_tokens, spec.get("min_max_tokens", 0))
     t0 = time.time()
     if spec["backend"] == "anthropic":
@@ -210,31 +224,43 @@ def judge_one(narrative: str, judge: str, prompt: dict, max_tokens: int) -> dict
                         spec.get("reasoning_effort"))
     else:
         raise ValueError(f"unknown judge backend {spec['backend']!r}")
-    raw["seconds"] = round(time.time() - t0, 1)
+    # The outer record's "model" identifies the narrative generator.
+    raw.update(judge_backend=spec["backend"], requested_model=spec["model"],
+               max_tokens=max_tokens, reasoning_effort=spec.get("reasoning_effort"),
+               timestamp_utc=datetime.now(timezone.utc).isoformat(),
+               seconds=round(time.time() - t0, 1))
     return raw
 
 
-def load_from_runs(runs: Path, block: str, models: List[str], accepted_only: bool = True,
+def load_from_runs(runs: Path, block: str, models: Optional[List[str]], accepted_only: bool = True,
                    glossary: Optional[dict] = None, which: str = "final",
                    task=None, *, config=None) -> Dict[str, dict]:
     """Pair final, delivered and freshly verified narratives by jet across generators."""
+    from narrative.blocks_report import select_top_three, verified_deliveries
     from narrative.verifier import verify
 
     if not accepted_only or which != "final":
         raise ValueError("judges accept only verified final narratives")
-    if not models or len(set(models)) != len(models):
-        raise ValueError("expected distinct generator names")
-
+    automatic = models is None
     sample = None
-    if block.startswith("uniform"):
+    if automatic or block.startswith("uniform"):
         sample = read_sample(runs / f"{block}_jets.json")
         if config is None:
             raise ValueError("uniform runs require the narrative configuration")
         configured = {g["name"]: g for g in config["generators"]}
+        if len(configured) != len(config["generators"]):
+            raise ValueError("duplicate generator names in configuration")
+        if automatic:
+            models = list(configured)
+        elif len(models) != 3:
+            raise ValueError("select exactly three generators for a uniform block")
         prompt = NarrativeGenerator(Path(__file__).resolve().parents[1] / config["prompt"]["path"],
                                     glossary, None)
+    if not models or len(set(models)) != len(models):
+        raise ValueError("expected distinct generator names")
 
     out: Dict[str, dict] = {}
+    delivered = {}
     accepted = {m: set() for m in models}
     for m in models:
         path = runs / f"{block}_{m}.jsonl"
@@ -244,6 +270,7 @@ def load_from_runs(runs: Path, block: str, models: List[str], accepted_only: boo
             raise ValueError("\n".join(issues) or f"{path.name}: empty run")
         if sample is not None:
             validate_run(records, sample, configured[m], prompt, config["llm"])
+            delivered[m] = verified_deliveries(records, glossary, task)
         short = m.replace("gemini-3.5-", "g").replace("deepseek-v4-", "d").replace("gpt-oss-", "o")
         for r in records:
             if r["status"] != "ok":
@@ -253,11 +280,13 @@ def load_from_runs(runs: Path, block: str, models: List[str], accepted_only: boo
             if not attempts or "completion" not in attempts[-1] or "error" in attempts[-1]:
                 raise ValueError(f"{path.name}: jet {jet} missing final completion")
             att = attempts[-1]
+            if is_truncated(att["completion"]):
+                raise ValueError(f"{path.name}: jet {jet} truncated final completion")
             raw = att["completion"]["text"]
             if r.get("narrative", raw) != raw or r["regime"] == "abstain":
                 raise ValueError(f"{path.name}: jet {jet} inconsistent delivery")
-            if not verify(raw, r["artefact"], glossary=glossary, task=task,
-                          prompt_id=r.get("prompt_id")).ok:
+            if sample is None and not verify(raw, r["artefact"], glossary=glossary, task=task,
+                                            prompt_id=r.get("prompt_id")).ok:
                 continue
             key = f"{short}-{jet}"
             if key in out:
@@ -271,8 +300,13 @@ def load_from_runs(runs: Path, block: str, models: List[str], accepted_only: boo
                 "n_attempts": len(attempts), "delivered": True,
                 "decision": r["artefact"]["decision"],
             }
-    common = set.intersection(*accepted.values())
-    return {k: v for k, v in out.items() if v["jet_id"] in common}
+    # Rank on every eligible jet. Only the selected generators determine
+    # which jets are shared, even when another generator failed on them.
+    if automatic:
+        models = select_top_three(delivered)
+    common = set.intersection(*(accepted[m] for m in models))
+    return {k: v for m in models for k, v in out.items()
+            if v["model"] == m and v["jet_id"] in common}
 
 
 def prepare_runs(config, block, models, prompt, jets=None):
@@ -280,9 +314,8 @@ def prepare_runs(config, block, models, prompt, jets=None):
     from narrative.task import load_task
 
     cfg = yaml.safe_load(config.read_text())
-    gens = models or [g["name"] for g in cfg["generators"]]
     glossary = load_glossary(REPO / cfg["glossary"]["path"], require_reviewed=True)
-    meta = load_from_runs(REPO / cfg["outputs"]["narratives"], block, gens, glossary=glossary,
+    meta = load_from_runs(REPO / cfg["outputs"]["narratives"], block, models, glossary=glossary,
                           task=load_task(cfg), config=cfg)
     common = {v["jet_id"] for v in meta.values()}
     if jets:
@@ -293,6 +326,7 @@ def prepare_runs(config, block, models, prompt, jets=None):
         meta = {k: v for k, v in meta.items() if v["jet_id"] in common}
     if not common:
         raise ValueError("no shared jets with verified final narratives")
+    gens = list(dict.fromkeys(r["model"] for r in meta.values()))
     print(f"block {block} | selected generators: {', '.join(gens)}")
     print(f"common jets: {len(common)} x {len(gens)} generators"
           f" = {len(meta)} verified final narratives")
@@ -321,7 +355,7 @@ def resume_state(path, cohort, prompt_id, dims, items):
                 raise ValueError(f"{path} contains judgments from a different sample or prompt")
             if "text_sha256" in r and r["text_sha256"] != text_digest(items[r["id"]]):
                 raise ValueError(f"{path}:{i}: narrative changed")
-            if "verdict" in r:
+            if "verdict" in r and not truncated_judgment(r):
                 validate_scores(r["verdict"], dims)
                 key = (r["id"], r["judge"], r.get("rep", 0))
                 if key in done:
@@ -373,8 +407,7 @@ def main() -> None:
     p.add_argument("--from-runs", metavar="BLOCK", default=None,
                    help="Score a sweep block directly, e.g. uniform500, instead of an item directory")
     p.add_argument("--models", nargs="+", default=None,
-                   help="With --from-runs, the run names to score (default: `generators` "
-                        "in the narrative config)")
+                   help="Override automatic top-three selection with explicit generator names")
     p.add_argument("--attempt", choices=["final"], default="final",
                    help="Only verified, delivered final narratives are eligible")
     p.add_argument("--dry-run", action="store_true",
@@ -422,6 +455,7 @@ def main() -> None:
     except (ValueError, TypeError, KeyError, OSError) as exc:
         p.error(str(exc))
     total = len(ids) * len(args.judges) * args.repeat
+    print(f"Judges: {', '.join(args.judges)}")
     todo = sum(1 for n in ids for j in args.judges for k in range(args.repeat)
                if (n, j, k) not in done)
     print(f"{prompt['id']} | {len(ids)} items x {len(args.judges)} judges x {args.repeat}"
@@ -447,6 +481,9 @@ def main() -> None:
                     try:
                         raw = judge_one(items[nid], judge, prompt, args.max_tokens)
                         rec.update(raw)
+                        rec["truncated"] = truncated_judgment(rec)
+                        if rec["truncated"]:
+                            raise ValueError(f"truncated judge response (stop={rec.get('stop')})")
                         rec["verdict"] = parse_verdict(raw["text"], dims)
                         scores = " ".join(f"{d[:4]}={rec['verdict'][d]['score']}" for d in dims)
                         print(f"  {nid} {judge:<16} rep{rep}  {scores}  ({raw['seconds']}s)")

@@ -24,7 +24,7 @@ fi
 case "${SLURM_ARRAY_TASK_ID:-}" in
     0) export ONLY=gemini-3.5-flash ;;
     1) export ONLY=gemini-3.5-flash-lite ;;
-    2) export ONLY=deepseek-flash ;;
+    2) export ONLY=deepseek-v4.1-flash-1214 ;;
     *) echo "Expected SLURM array index 0, 1 or 2" >&2; exit 2 ;;
 esac
 

@@ -12,7 +12,7 @@ import pandas as pd
 
 from narrative.checkpoints import atomic_write, locked_run
 from narrative.llm_client import Completion
-from narrative.orchestrator import Orchestrator
+from narrative.orchestrator import Orchestrator, summarise
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = REPO / "narrative/configs/narrative_top.yaml"
@@ -53,6 +53,46 @@ class ResumeTest(unittest.TestCase):
     def generate(self, engine, rows, workers=1):
         with redirect_stdout(io.StringIO()):
             return engine.run(rows, self.out, workers=workers)
+
+    def test_truncated_valid_text_requires_rewrite_even_after_resume(self):
+        cut = response()
+        cut.finish_reason = "length"
+        first = self.engine([cut, KeyboardInterrupt()])
+        with self.assertRaises(KeyboardInterrupt):
+            self.generate(first, [0])
+        complete = response(seed=43)
+        complete.finish_reason = "STOP"
+        second = self.engine([complete])
+        record = self.generate(second, [0])[0]
+        self.assertEqual(second.generator.client.generate.call_args, first.generator.client.generate.call_args)
+        a, b = record["attempts"]
+        self.assertTrue(a["completion"]["truncated"])
+        self.assertFalse(a["ok"])
+        self.assertEqual(a["violations"], [])
+        self.assertIn("output token limit", b["feedback"]["failures"][0])
+        self.assertFalse(b["completion"]["truncated"])
+        self.assertTrue(b["ok"])
+        self.assertEqual(record["status"], "ok")
+        self.assertIn("truncated attempts=1/2, affected jets=1/1, first=1/1, last=0/1",
+                      summarise([record]))
+
+    def test_repeated_truncation_exhausts_existing_budget(self):
+        replies = [response(seed=42+i) for i in range(5)]
+        for reply in replies:
+            reply.finish_reason = "MAX_TOKENS"
+        record = self.generate(self.engine(replies), [0])[0]
+        self.assertEqual(record["status"], "failed_verification")
+        self.assertIsNone(record["narrative"])
+        self.assertEqual(len(record["attempts"]), 5)
+        self.assertTrue(all(not a["ok"] for a in record["attempts"]))
+
+    def test_cannot_restore_truncated_delivery(self):
+        record = self.generate(self.engine([response()]), [0])[0]
+        record["attempts"][0]["completion"]["finish_reason"] = "MAX_TOKENS"
+        path = self.out.with_name(self.out.name + ".resume") / "jet-0.json"
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "inconsistent status"):
+            self.generate(self.engine([]), [0])
 
     def test_resume_only_missing_and_technical_failures(self):
         rows = [2, 0, 3, 1]

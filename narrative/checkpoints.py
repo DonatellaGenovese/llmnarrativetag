@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .truncation import is_truncated
+
 
 def fingerprint(data) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
@@ -67,6 +69,7 @@ def restore(directory: Path, initial: list[dict], max_attempts: int) -> list[dic
             valid = saved["status"] == "abstained" and not attempts
         elif saved["status"] == "ok":
             valid = (0 < len(attempts) <= max_attempts and attempts[-1]["ok"]
+                     and not is_truncated(attempts[-1]["completion"])
                      and saved["narrative"] == attempts[-1]["completion"]["text"])
         elif saved["status"] == "failed_verification":
             valid = len(attempts) == max_attempts and not any(a["ok"] for a in attempts)

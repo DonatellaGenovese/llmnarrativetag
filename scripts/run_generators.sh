@@ -93,13 +93,8 @@ done
 
 [[ "${DRY_RUN:-0}" == 1 || "${REPORT:-1}" == 0 ]] && exit 0
 
-# Both readings of the same run, kept beside it: after one attempt (the model
-# unaided, the published contract) and after the refine loop (what is delivered).
-# GPU jobs may still be running. Never overwrite the paper tables on resume.
-report_type=report
-if [[ "$BLOCK" == uniform* ]]; then report_type=preview; fi
+# GPU jobs may still be running. Keep previews separate from validated reports.
 for which in first final; do
   echo; echo "##### attempt: $which"
-  uv run --locked python -m narrative.blocks_report --config "$CFG" --blocks "$BLOCK" --attempt "$which" \
-    | tee "$OUT/${BLOCK}_${report_type}_${which}.txt"
+  uv run --locked python -m narrative.blocks_report --config "$CFG" --blocks "$BLOCK" --attempt "$which" --save
 done

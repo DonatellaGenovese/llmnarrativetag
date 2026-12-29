@@ -76,15 +76,12 @@ llm:
   # this, and the client reads GOOGLE_CLOUD_PROJECT (and GOOGLE_CLOUD_LOCATION)
   # from the environment, raising a message that says so if neither is set.
   project: null
-  # "global", not a region: the Gemini 3.x models are served only from the
-  # global endpoint and return 404 from every regional one (tested us-central1,
-  # europe-west4). The 2.5 family is retired and returns 404 everywhere.
+  # The Gemini generators use the global Vertex endpoint.
   location: global
-  # The default for a single run; a sweep takes its models from `generators`
-  # below, each with --backend/--model. gemini-3.5-flash-lite is the cheapest.
-  # The verifier retries on failure, so a weak model trades cost against
-  # attempts: measure the pass rate before settling on this.
+  # Default for single runs. Batch jobs select a generator below.
   model: gemini-3.5-flash-lite
+  # Requested temperatures. Gemini 3.5 Flash-Lite uses 1.0 in both phases.
+  # https://docs.cloud.google.com/gemini/platform/models/guides/gemini-3-5-flash-lite
   temperature: 0.0
   seed: 42
   # Thinking tokens are drawn from this same budget, so it has to cover both.
@@ -92,10 +89,9 @@ llm:
   # reasoning models returned truncated narratives that failed verification for
   # lack of room rather than for lack of ability, so leave headroom for thinking.
   max_output_tokens: 8192
-  # 0 disables reasoning; null leaves the model's default in place.
-  # gemini-3.5-flash-lite does not reason by default; gemini-3.5-flash reasons
-  # by default and obeys 0. The client records what actually happened for every
-  # call, and falls back to no thinking_config if a model rejects the field.
+  # Request zero thinking where supported. The response metadata records
+  # whether Vertex accepted the setting and any reported thinking tokens.
+  # GPT-OSS and Qwen also have per-model options below.
   thinking_budget: 0
   # The PONTE loop (hercolelab/personalized_xai): up to five attempts, each
   # retry a rewrite of the rejected narrative by the same model, from the
@@ -105,47 +101,23 @@ llm:
   max_attempts: 5
   retry_mode: refine
   refine_temperature: 0.2
-  # retry_mode: resample only. Retries raise the temperature by this much per attempt. Advancing only the
-  # seed is not enough: measured on the first run, 4 seeds at temperature 0
-  # returned byte-identical text on 2 jets out of 5, so the loop re-failed
-  # identically. The SDK only promises "best effort" determinism from a seed,
-  # and here it delivers rather more than that.
-  retry_temperature_step: 0.3
 
-# The generators a sweep runs, in one place. `name` is the file suffix a run is
-# written under (<block>_<name>.jsonl) and the key every report reads it back
-# by; blocks_report and `judge.py --from-runs` take this list as their default.
-# Chosen 2026-11-06 on a six-jet pilot against the current catalogue:
-#   gemini-3.5-flash        5/6 verified; the Flash of the published v16, kept so
-#                           that model is compared like for like. In the pilot
-#                           3.6/3.7-flash were 6/6, 3.8 slow (~56 s), 4-argon
-#                           rejects thinking_budget, 3.1-pro still preview; v17
-#                           was first run with 3.7-flash (TOTAL 0.98 first try,
-#                           1.00 delivered), its file left beside the others
-#   gemini-3.5-flash-lite   3/6; no newer flash-lite exists, kept as the weak end
-#   deepseek-flash          6/6; DeepSeek's own name, served by V4.1-Flash-1017.
-#                           deepseek-v4-flash is a retired alias of the same model
-#   gpt-oss-120b            0/6 on format; the open-weights reference, at the
-#                           lowest effort it accepts (it cannot switch reasoning off).
-#                           v17 ran it on Ollama Cloud, which no longer serves it
-#                           free (2026-11-10); now served by us with vLLM on
-#                           Leonardo, so v17 has to be regenerated for it (the
-#                           Ollama file is not comparable: other kernels/quantisation)
-# The published v16 results used gemini-3.5-flash and deepseek-v4-flash (V4 Flash,
-# no longer served); pass --models to the reports to read those files.
+# "name" identifies runs, output files and reports. "model" is the request ID.
+# DeepSeek routes deepseek-flash to the latest Flash release. Recheck the
+# documented version before a new experiment and update its run name together
+# with the API job selector if the release changes.
+# https://api-docs.deepseek.com/quick_start/pricing/ (checked 2026-12-27)
 generators:
   - {name: gemini-3.5-flash,      backend: vertex,   model: gemini-3.5-flash}
   - {name: gemini-3.5-flash-lite, backend: vertex,   model: gemini-3.5-flash-lite}
-  - {name: deepseek-flash,        backend: deepseek, model: deepseek-flash}
-  - {name: gpt-oss-120b,          backend: vllm,     model: gpt-oss-120b, reasoning_effort: low}
-  # Qwen, served by us with vLLM (TODO.md): to be validated with the debug test
-  # before their results count. Thinking switched off per request, so they are
-  # compared without reasoning like the Gemini and DeepSeek runs.
-  - {name: qwen3.8-27b,           backend: vllm,     model: qwen3.8-27b,
+  - name: deepseek-v4.1-flash-1214
+    backend: deepseek
+    model: deepseek-flash
+    documented_version: DeepSeek-V4.1-Flash-1214
+  # The local models use pinned revisions from scripts/vllm_models.sh.
+  - {name: gpt-oss-120b, backend: vllm, model: gpt-oss-120b, reasoning_effort: low}
+  - {name: qwen3.8-27b, backend: vllm, model: qwen3.8-27b,
      extra_body: {chat_template_kwargs: {enable_thinking: false}}}
-  # Qwen3.8-Flash-Next was tried and dropped (2026-11-11): it needs a whole
-  # node and its test sat in the queue for hours; the 27B is enough.
-# The API launcher skips vLLM models unless explicitly selected with ONLY.
 
 outputs:
   stats: narrative/outputs/top/reference_stats_val

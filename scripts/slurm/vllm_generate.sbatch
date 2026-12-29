@@ -81,6 +81,7 @@ VERSIONS=$(uv run --no-sync --project envs/vllm python -c "import json, torch, v
 echo "versions: $VERSIONS"
 # Stable across job IDs and ports, specific to the served weights and runtime.
 export VLLM_RUN_SIGNATURE="$REPO@$REV|$TP|$SERVE_ARGS|$VERSIONS"
+export VLLM_MODEL_REVISION="$REV"
 echo "### starting vLLM  $(date '+%T')  (log: $LOG)"
 # shellcheck disable=SC2086
 uv run --no-sync --project envs/vllm vllm serve "$MODEL_DIR" --served-model-name "$MODEL" --tensor-parallel-size "$TP" \

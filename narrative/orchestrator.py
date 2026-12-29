@@ -42,6 +42,7 @@ from .generator import NarrativeGenerator, load_glossary
 from .llm_client import LLMClient
 from .stats import ReferenceStats
 from .task import load_task
+from .truncation import is_truncated, truncation_summary
 from .verifier import verify
 
 STATUS_OK = "ok"
@@ -98,6 +99,17 @@ class Orchestrator:
             self.cfg["llm"] = {**self.cfg["llm"], "reasoning_effort": reasoning_effort}
         if extra_body:
             self.cfg["llm"] = {**self.cfg["llm"], "extra_body": extra_body}
+        # Resolve the run label to the provider ID after CLI overrides. Include
+        # the release metadata in the settings fingerprint used for resume.
+        llm = self.cfg["llm"]
+        for g in self.cfg.get("generators", []):
+            if g["backend"] == llm["backend"] and llm["model"] in (g["name"], g["model"]):
+                llm["model"] = g["model"]
+                if g.get("documented_version"):
+                    llm["documented_version"] = g["documented_version"]
+                break
+        if llm["backend"] == "vllm" and os.environ.get("VLLM_MODEL_REVISION"):
+            llm["revision"] = os.environ["VLLM_MODEL_REVISION"]
         # The batch prepares artefacts sequentially. Protect direct run_one
         # calls too, since the EBM does not guarantee thread-safe prediction.
         self._build_lock = threading.Lock()
@@ -184,15 +196,23 @@ class Orchestrator:
         artefact = out["artefact"]
         caveat = out["regime"] == REGIME_CAVEAT
         last_text, last_lines, history = None, [], []
+
+        def assess(completion):
+            report = verify(completion["text"], artefact, glossary=self.glossary,
+                            task=self.task, prompt_id=out["prompt_id"])
+            truncated = is_truncated(completion)
+            lines = feedback.failure_lines(report.violations, task=self.task)
+            if truncated:
+                lines.insert(0, "The response reached the output token limit. Rewrite it more concisely.")
+            return report, report.ok and not truncated, lines
+
         # Reconstruct the feedback from completed attempts without calling the
         # model. Request errors have no text and consume no refinement slots.
         for previous in out["attempts"]:
             last_text = previous["completion"]["text"]
-            report = verify(last_text, artefact, glossary=self.glossary,
-                            task=self.task, prompt_id=out["prompt_id"])
-            if report.ok:
+            _, passed, last_lines = assess(previous["completion"])
+            if passed:
                 raise ValueError(f"Unexpected passing attempt on pending jet {out['jet_id']}")
-            last_lines = feedback.failure_lines(report.violations, task=self.task)
             feedback.update_history(history, last_lines)
 
         for attempt in range(len(out["attempts"]), self.max_attempts):
@@ -223,14 +243,14 @@ class Orchestrator:
                 out["status"] = STATUS_ERROR
                 return out
 
-            report = verify(completion.text, artefact, glossary=self.glossary,
-                            task=self.task, prompt_id=out["prompt_id"])
+            result = completion.to_dict()
+            report, passed, new_lines = assess(result)
             record = {
                 "attempt": attempt,
                 "kind": "refine" if refining else "generate",
                 "seed": seed,
-                "completion": completion.to_dict(),
-                "ok": report.ok,
+                "completion": result,
+                "ok": passed,
                 "violations": [
                     {"kind": v.kind, "detail": v.detail, "tag": v.tag} for v in report.violations
                 ],
@@ -239,7 +259,7 @@ class Orchestrator:
                 # What this attempt was told, so a rewrite can be read against it.
                 record["feedback"] = {"failures": list(last_lines), "history": list(history)}
             out["attempts"].append(record)
-            if report.ok:
+            if passed:
                 out["status"] = STATUS_OK
                 out["narrative"] = completion.text
                 return out
@@ -247,7 +267,7 @@ class Orchestrator:
                 out["status"] = "pending"
                 save(out)
             last_text = completion.text
-            last_lines = feedback.failure_lines(report.violations, task=self.task)
+            last_lines = new_lines
             feedback.update_history(history, last_lines)
 
         # As in PONTE, nothing is delivered when no attempt passes; every
@@ -341,11 +361,19 @@ def summarise(records: List[dict]) -> str:
     if attempts:
         lines.append(f"  attempts per narrated jet: mean={np.mean(attempts):.2f} max={max(attempts)}")
         narrated = [r for r in records if r["status"] in (STATUS_OK, STATUS_FAILED)]
+        lines.append("  " + truncation_summary(narrated))
         first = sum(1 for r in narrated if r["attempts"] and r["attempts"][0].get("ok"))
         final = sum(1 for r in narrated if r["status"] == STATUS_OK)
         m = len(narrated)
         lines.append(f"  verified: first attempt {first}/{m} ({first / m:.0%}), "
                      f"after retries {final}/{m} ({final / m:.0%})")
+        # Include earlier attempts restored from checkpoints in the comparison.
+        completions = [a["completion"] for r in narrated for a in r["attempts"]]
+        for key in ("documented_version", "served_model", "model_version", "revision", "system_fingerprint"):
+            values = sorted({c[key] for c in completions if c.get(key)})
+            if values:
+                prefix = "WARNING: multiple " if len(values) > 1 else ""
+                lines.append(f"  {prefix}{key}: {', '.join(values)}")
     return "\n".join(lines)
 
 

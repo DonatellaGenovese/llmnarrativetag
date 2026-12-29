@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 from .select_top_jets import METHOD, artefacts_digest
+from .truncation import is_truncated
 
 
 def read_sample(path: Path) -> dict:
@@ -62,6 +63,7 @@ def read_records(path: Path, strict: bool, issues: list[str]) -> list[dict]:
 
 def validate_run(records, sample, model, prompt, llm):
     """Match by ID, hashing artefacts in sample order even for shuffled files."""
+    base_seed = llm.get("seed") or 0
     by_id = {r["jet_id"]: r for r in records}
     expected = {d["jet_id"] for d in sample["diagnostics"]}
     if set(by_id) != expected or len(records) != len(expected):
@@ -99,10 +101,21 @@ def validate_run(records, sample, model, prompt, llm):
             if attempt["attempt"] != i or "error" in attempt or "completion" not in attempt:
                 raise ValueError(f"jet {jet}: invalid or unresolved attempt {i}")
             completion = attempt["completion"]
+            if is_truncated(completion) and (attempt.get("ok") or
+                                             (i == len(attempts) - 1 and r["status"] == "ok")):
+                raise ValueError(f"jet {jet}: truncated attempt {i} marked as accepted")
             if not isinstance(completion["text"], str):
                 raise ValueError(f"jet {jet}: missing response text")
             if completion["model"] != model["model"] or completion["backend"] != model["backend"]:
                 raise ValueError(f"jet {jet}: generator or backend mismatch")
+            # Validate the requested seed at both stages. Technical retries
+            # reuse the same index and never advance the refinement sequence.
+            expected_seed = base_seed + i
+            for source, record in (("attempt", attempt), ("completion", completion)):
+                seed = record.get("seed")
+                if type(seed) is not int or seed != expected_seed:
+                    raise ValueError(f"jet {jet}, attempt {i}: expected {source} seed "
+                                     f"{expected_seed}, got {seed!r}")
         if r["status"] == "failed_verification":
             if len(attempts) != llm["max_attempts"] or r["narrative"] is not None:
                 raise ValueError(f"jet {jet}: inconsistent verification failure")

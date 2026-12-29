@@ -14,7 +14,7 @@ Jets from [TopLandscape](https://zenodo.org/record/2603256): hadronically decayi
 
 The classifier explained is the [Particle Transformer](https://arxiv.org/abs/2202.03772), pretrained on JetClass and fine-tuned on TopLandscape (seeds 42, 43 and 44; accuracy 0.9435 ± 0.0002, AUC 0.9876 ± 0.0001). The narratives explain seed 42.
 
-Five LLMs are benchmarked as narrators: Gemini 3.5 Flash, Gemini 3.5 Flash-Lite and DeepSeek Flash through their APIs, and GPT-OSS-120B and Qwen3.8-27B served with vLLM on our own GPUs. See [LLM-as-a-judge](#llm-as-a-judge) for the qualitative comparison.
+We benchmark five narrators. Gemini 3.5 Flash, Gemini 3.5 Flash-Lite and DeepSeek-V4.1-Flash-1214 run through provider APIs. GPT-OSS-120B and Qwen3.8-27B-FP8 run locally with vLLM. See [LLM-as-a-judge](#llm-as-a-judge) for the qualitative comparison.
 
 ## Getting Started
 
@@ -160,11 +160,48 @@ DRY_RUN=1 ./scripts/run_generators.sh "$BLOCK"
 DeepSeek Flash. Configure the credentials below and set `GOOGLE_CLOUD_PROJECT`.
 Use `global` if you set `GOOGLE_CLOUD_LOCATION` for Gemini.
 The next command makes paid calls for all three API generators. To run
-one model, prefix it with `ONLY=deepseek-flash` or another configured name.
+one model, prefix it with `ONLY=deepseek-v4.1-flash-1214` or another configured name.
 
 ```bash
 ./scripts/run_generators.sh "$BLOCK"
 ```
+
+DeepSeek uses the rolling API ID `deepseek-flash`. The experiment name and
+`documented_version` reflect the [provider's release listing](https://api-docs.deepseek.com/quick_start/pricing/)
+on 2026-12-27. Check that listing before starting a new run. The API can
+return the alias alone, so the experiment name cannot guarantee a fixed release.
+
+Each `attempts[].completion` records the requested `model`, receipt time
+(`timestamp_utc`), and available provider metadata (`served_model`,
+`model_version`, `system_fingerprint`). Local jobs also record the weights'
+`revision`. Missing values remain null. The run summary flags changes across
+attempts, including those restored from checkpoints.
+
+Each new completion also records the explicit reasoning settings
+(`thinking_budget`, `thinking_level`, `reasoning_effort`, `enable_thinking`).
+`thoughts_token_count` comes from provider usage and `reasoning_chars` counts
+characters in a separate reasoning field when present. Only the length is
+saved. A missing count is `null`, even when the request asks for reasoning
+to be disabled. An explicit zero stays `0`.
+
+The pipeline marks a completion as `truncated` when the provider reports
+`length` or `MAX_TOKENS`. This consumes one of the five attempts. A truncated
+response cannot be delivered, even if all tags pass verification. The next
+rewrite receives feedback about the output limit. Reports count truncated
+attempts and affected jets separately, including cuts on the first and last
+attempts. Tag scores still describe the returned text. `TOTAL` requires
+both passing tags and an untruncated response.
+
+The frozen sample uses seed 3. Each generator requests seed 42 for the first
+narrative of each jet and seeds 43–46 for successive rewrites. A technical
+retry reuses the same seed. Strict reporting checks the seed in both the
+attempt and its completion against the configured sequence.
+
+These are requested seeds. [Gemini](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/inference)
+offers best-effort repeatability. The [DeepSeek Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)
+does not document seed support. With [vLLM](https://docs.vllm.ai/en/stable/usage/reproducibility/),
+batch scheduling can affect the generated text. Keep the original JSONL files
+to reproduce the analysis without generating new responses.
 
 | `--backend` | protocol | credential |
 |---|---|---|
@@ -183,6 +220,10 @@ override the model directory before downloading and serving.
 ./scripts/setup_vllm.sh weights gpt-oss-120b qwen3.8-27b
 ```
 
+The vLLM context window is 24,576 tokens for GPT-OSS-120B and 16,384 for
+Qwen. Both generators request up to 8,192 output tokens per attempt. The
+larger GPT-OSS window leaves room for longer refinement prompts.
+
 In that terminal, start GPT-OSS-120B on two GPUs.
 
 ```bash
@@ -198,34 +239,65 @@ Once the server is ready, run the generator in the terminal where `BLOCK` is set
 
 ```bash
 export VLLM_BASE_URL="http://127.0.0.1:8000/v1"
-ONLY=gpt-oss-120b ./scripts/run_generators.sh "$BLOCK"
+source scripts/vllm_models.sh
+MODEL=gpt-oss-120b
+vllm_model "$MODEL"
+VLLM_MODEL_REVISION="$(sed -n '2p' "$MODEL_DIR/REVISION")" ONLY="$MODEL" ./scripts/run_generators.sh "$BLOCK"
 ```
 
 When generation finishes, stop the server with Ctrl+C. Repeat the server
-and generator commands with `MODEL=qwen3.8-27b` and `ONLY=qwen3.8-27b`
+and generator commands with `MODEL=qwen3.8-27b`
 for Qwen (one GPU).
 
 Once all five generators finish, compare the first and final attempts.
 
 ```bash
-uv run --locked -m narrative.blocks_report --blocks "$BLOCK" --attempt first --strict
-uv run --locked -m narrative.blocks_report --blocks "$BLOCK" --attempt final --strict
+uv run --locked -m narrative.blocks_report --blocks "$BLOCK" --attempt first --strict --save
+uv run --locked -m narrative.blocks_report --blocks "$BLOCK" --attempt final --strict --save
 ```
+
+The terminal shows two decimal places. `--save` writes four decimal places
+to `${BLOCK}_report_first.txt` and `${BLOCK}_report_final.txt` beside the runs.
+Previews use separate `${BLOCK}_preview_*.txt` files.
+
+The strict final report selects the top three generators by highest final
+`TOTAL`, then highest first-attempt `TOTAL`, then lowest mean number of
+attempts among delivered narratives. It uses unrounded results and flags
+any remaining tie at the cutoff for review.
 
 ## LLM-as-a-judge
 
 The default [judge-v3 prompt](evaluation/judge_prompt_v3.yaml) scores Linguistic
 Realization, Physical Soundness and Overall Satisfaction on a 0–3 scale.
-The judges (GLM 5.3 and Muse Spark 1.3 by default) see only the final narrative
-with its tags removed. The [rubrics](evaluation/judge_rubrics.md) describe each score.
+The judge sees only the final narrative with its tags removed. The
+[rubrics](evaluation/judge_rubrics.md) describe each score.
 
-First use the deterministic results to select three generators. No ranking is
-hardcoded. Without a selection the preview and runner use all configured generators.
+Muse Spark 1.3 is the sole default judge because its model family differs
+from those of all five narrative generators. Set `META_API_KEY` for paid calls.
+GLM 5.3 is optional via Mistral and requires `MISTRAL_API_KEY` for paid calls.
+
+By default each judge scores each narrative once. Muse and GLM request
+temperature 0, top-p 1 and seed 42. [Meta Chat Completions](https://dev.meta.ai/docs/protocols/chat-completions)
+lists `seed` as deprecated and makes a best-effort attempt at reproducibility.
+[Mistral Chat Completions](https://docs.mistral.ai/api/endpoint/chat) uses
+`random_seed`. Each response records the requested settings, receipt time
+in UTC and any returned model ID, version and system fingerprint.
+
+If the provider reports a token limit, the log keeps the response with
+`truncated: true` and no verdict, even when the JSON parses. Rerunning the
+same command retries missing verdicts. Reports require a complete verdict
+for every selected narrative.
+
+Each run recalculates the strict final ranking from the block's generator
+outputs. The preview lists the top three, the shared jets and the judge.
+Missing or inconsistent results and ties at the cutoff stop automatic
+selection before any API call. To resolve a tie manually, pass three
+generator names after the block or use `--models` with the Python command.
 
 ```bash
-uv run --locked -m evaluation.judge --from-runs uniform500 --dry-run
-uv run --locked -m evaluation.judge --from-runs uniform500 --models "$G1" "$G2" "$G3" --dry-run
-./run_judges.sh uniform500 "$G1" "$G2" "$G3"  # paid calls after selection
+DRY_RUN=1 ./run_judges.sh uniform500
+./run_judges.sh uniform500  # paid Muse Spark calls
+JUDGES=zai-glm-5-3 DRY_RUN=1 ./run_judges.sh uniform500  # optional GLM preview
 ```
 
 A jet enters the comparison only if every selected generator delivered a
@@ -236,35 +308,68 @@ Use `--jets` for a subset of complete groups. Rerunning the same command resumes
 the judgments. Output filenames include the block, prompt version and a digest
 of the paired inputs and rubric.
 
+### Judge results by generator
+
+Set `VOTES` to the JSONL path printed by the offline preview. Use a fresh
+output directory for each export.
+
+```bash
+DRY_RUN=1 ./run_judges.sh uniform500
+uv run --locked -m evaluation.judge_report --input "$VOTES" --by-model --out "${VOTES%.jsonl}_summary"
+```
+
+`judge_by_model.csv` covers all shared jets. Each row identifies the judge,
+generator and repetition and reports the narrative count, mean and sample
+standard deviation for each dimension. The CSV uses four decimal places.
+The terminal and optional `--latex` output use two. With one jet, the
+standard deviation is undefined and its CSV field is empty. Omit `--out`
+for a terminal preview.
+
+The report warns if the same judge has different recorded model versions
+or request settings within a repetition. These warnings allow the export
+to continue. Missing or duplicate verdicts still block the report.
+
 ### Human annotation and agreement
 
-Use the same block and generator names as in the judge run. The offline preview
-prints the full JSONL path. Set `VOTES` to that path and `N_JETS` to the chosen
-number of common jets. When several selections exist for a block, using the
-explicit path identifies the right one.
+The annotation script uses the same top three generators and verified final
+narratives as the judge. If you selected generators manually, pass the same
+three names with `--models`. If the judge used `--jets`, repeat the same IDs.
+
+Draw 20 shared jets uniformly without replacement. Each person initially
+evaluates 10 jets (30 narratives). Reserve the other 10 jets for an optional
+extension to 60 narratives per person. Run this command once.
 
 ```bash
-DRY_RUN=1 ./run_judges.sh uniform500 "$G1" "$G2" "$G3"
-uv run --locked -m evaluation.judge_report --input "$VOTES" --by-model
 SET=evaluation/annotations_uniform500
-uv run --locked -m narrative.make_annotation_set --block uniform500 --models "$G1" "$G2" "$G3" \
-    --per-model "$N_JETS" --seed 11 --out "$SET"
-uv run --locked -m evaluation.judge_report --input "$VOTES" --set "$SET"
+uv run --locked -m narrative.make_annotation_set --block uniform500 \
+    --per-model 20 --initial-jets 10 --annotators 3 --seed 11 --out "$SET"
 ```
 
-The annotation script draws whole jets uniformly without replacement, then
-shuffles the texts. Omitting `--per-model` includes all common jets. If the
-judge run used `--jets`, repeat that option with the same IDs. The resulting
-set has one narrative per selected generator for each selected jet.
+Each phase has three shuffled blocks of ten narratives. Each block
+contains each jet once, with 4, 3 and 3 items per generator in rotating order.
+The extension appends the reserve blocks after the first 30 items.
+Blocks rotate across annotators and consecutive items use different jets.
+Omit `--initial-jets` for one phase. Use `--annotators 2` for two orders.
 
-Give each annotator **only** `items/`, `scoring_sheet.csv` and
-`judge_rubrics.md`. Keep `KEY.csv` and `results/` private. Save completed
-sheets as `$SET/results/annotator_1.csv`, `annotator_2.csv`, etc. Keep the IDs
-and column names unchanged. Each dimension takes an integer from 0 to 3.
+Follow the [Google App setup](evaluation/google_app/README.md) to import
+`$SET/app/Narratives.csv` and `$SET/app/Orders.csv`. Keep the workbook, the
+key and the results private. After exporting the Responses sheet, use the
+study ID and participant IDs from your study. For the extended analysis,
+use `PHASE="$SET"` and the updated, complete Responses export.
 
 ```bash
-uv run --locked -m evaluation.agreement --set "$SET"
+PHASE="$SET/initial"
+uv run --locked -m evaluation.import_human_ratings --set "$PHASE" \
+    --input "$SET/Responses.csv" --study-id uniform500-v1 --annotators A001 A002
+uv run --locked -m evaluation.judge_report --input "$VOTES" --set "$PHASE"
+uv run --locked -m evaluation.agreement --set "$PHASE"
 ```
+
+For offline annotation, give each person the selected phase's `items/`,
+`judge_rubrics.md` and their own `scoring_sheet_*.csv`. Preserve row order,
+IDs and column names. Store completed sheets as
+`$PHASE/results/annotator_1.csv`, `annotator_2.csv`, etc. Each dimension
+takes an integer from 0 to 3. Skip the Google import for offline sheets.
 
 The report exports a separate column per judge and dimension. Agreement is
 computed for each judge separately. Both commands accept `--judge NAME`.
@@ -272,6 +377,25 @@ Use `--rep N` on the report to select one repetition (default 0) and `--out`
 for a fresh report directory. With a custom directory, put the human sheets
 there too and pass it to `agreement --results`. Incomplete or mismatched
 inputs stop the comparison. A new export never overwrites existing CSVs.
+
+For each dimension, agreement compares each individual human rating (H)
+with the judge's rating (J) on the same narrative. With 30 narratives and
+two annotators this gives 60 paired ratings per dimension. Human means are
+descriptive only. Scores 2–3 are positive and scores 0–1 are negative.
+
+- `%pos H` and `%pos J` give the percentage of positive ratings from each source.
+- Positive and negative recall show the fraction of human positives and
+  human negatives respectively that the judge also assigned to that class.
+  The report gives both counts for each fraction.
+- `Agr %` counts both positive and negative matches over all pairs.
+  `κ_bin` is unweighted Cohen's kappa on these two classes.
+- Exact agreement, agreement within one point, quadratic weighted kappa
+  (`κ_w`) and the mean score difference use the original 0–3 ratings.
+
+Recall is undefined when the reference class is absent. Binary kappa is
+undefined when both raters always assign the same single class. The report
+shows `n/a` in these cases. For each human pair, the first annotator is the
+reference for recall.
 
 The original v16 set and results remain in `evaluation/annotation_set/` and
 `evaluation/results/`. Run `uv run --locked -m evaluation.agreement` without arguments

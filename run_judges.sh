@@ -1,7 +1,8 @@
 #!/bin/bash
 # Score the verified final narratives shared by all selected generators.
 # Usage: ./run_judges.sh BLOCK [GENERATOR ...]
-# By default use the configured generators. JUDGES selects the judges.
+# The strict deterministic ranking selects the top three by default.
+# JUDGES can override Muse Spark, for example JUDGES=zai-glm-5-3.
 # Repeating the same command skips completed verdicts. DRY_RUN=1 previews offline.
 
 BLOCK=${1:?usage: $0 BLOCK [GENERATOR ...]}
@@ -19,7 +20,7 @@ set -u
 
 export PYTHONPATH="$PWD"
 
-JUDGES=${JUDGES:-"zai-glm-5-3 muse-spark-1.3"}
+JUDGES=${JUDGES:-"muse-spark-1.3"}
 read -r -a judges <<< "$JUDGES"
 command_args=(--from-runs "$BLOCK" --attempt final --judges "${judges[@]}" "${models[@]}")
 case "${DRY_RUN:-0}" in

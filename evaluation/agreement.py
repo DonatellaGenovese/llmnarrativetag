@@ -1,9 +1,8 @@
 """Compare each judge with human ratings on the same blinded items.
 
-Each human–judge pair contributes a rating per dimension. Human means are
-descriptive only. Report exact and binary agreement, quadratic weighted
-Cohen's kappa and recall for human ratings below 2. Kappa is undefined
-when both raters give the same constant score.
+Each human–judge pair contributes a rating per dimension. Binary agreement,
+class recalls and unweighted Cohen's kappa use 0–1 vs 2–3. Exact agreement,
+agreement within one point and quadratic weighted kappa use the original scores.
 """
 
 from __future__ import annotations
@@ -48,20 +47,31 @@ def kappa(a: Sequence[int], b: Sequence[int], quadratic: bool = False) -> Option
 
 
 def agree(human: List[int], other: List[int]) -> dict:
+    """Use the first rater as the reference for each class denominator."""
     n = len(human)
+    if not n or n != len(other):
+        raise ValueError("expected nonempty paired ratings of equal length")
     hb = [int(x >= POSITIVE) for x in human]
     ob = [int(x >= POSITIVE) for x in other]
-    neg = [i for i, x in enumerate(human) if x < POSITIVE]
+    pos_n = sum(hb)
+    neg_n = n - pos_n
+    pos_hits = sum(h == j == 1 for h, j in zip(hb, ob))
+    neg_hits = sum(h == j == 0 for h, j in zip(hb, ob))
     return {
         "n": n,
-        "pos_h": 100 * sum(hb) / n,
+        "pos_h": 100 * pos_n / n,
         "pos_o": 100 * sum(ob) / n,
-        "agr": 100 * sum(x == y for x, y in zip(hb, ob)) / n,
+        "pos_n": pos_n,
+        "pos_hits": pos_hits,
+        "pos_rec": 100 * pos_hits / pos_n if pos_n else None,
+        "neg_n": neg_n,
+        "neg_hits": neg_hits,
+        "neg_rec": 100 * neg_hits / neg_n if neg_n else None,
+        "agr": 100 * (pos_hits + neg_hits) / n,
+        "kappa_bin": kappa(hb, ob),
         "exact": 100 * sum(x == y for x, y in zip(human, other)) / n,
         "within1": 100 * sum(abs(x - y) <= 1 for x, y in zip(human, other)) / n,
         "kw": kappa(human, other, quadratic=True),
-        "neg_n": len(neg),
-        "neg_rec": (100 * sum(other[i] < POSITIVE for i in neg) / len(neg)) if neg else None,
         "delta": st.mean(o - h for h, o in zip(human, other)),
     }
 
@@ -125,6 +135,13 @@ def fmt(v: Optional[float], nd: int = 2, dagger: bool = False) -> str:
     return f"{v:.{nd}f}" + ("†" if dagger else "")
 
 
+def recall_cell(stats, group):
+    value = stats[group + "_rec"]
+    if value is None:
+        return "n/a"
+    return f"{value:.2f}% ({stats[group + '_hits']}/{stats[group + '_n']})"
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent
     p = argparse.ArgumentParser(description=__doc__)
@@ -169,21 +186,23 @@ def report(scores, key, humans, dims, judge, cols, latex):
     # Pairs, not averages: each annotator against the judge on each item.
     print(f"\nAGREEMENT — judge vs the {len(names)} annotators, "
           f"{len(ids)}x{len(names)} rating pairs per dimension")
-    head = (f"  {'Comparison':<30}{'n':>4}{'%pos H':>8}{'%pos J':>8}"
-            f"{'Agr':>6}{'exact':>7}{'±1':>6}{'κ_w':>8}{'Neg.rec.':>12}{'Δ':>7}")
-    print(head)
+    print("Binary split: 0–1 negative, 2–3 positive. Recall uses the first rater as reference.")
+    def header(first, second):
+        print(f"  {'Comparison':<30}{'n':>5}{'%pos '+first:>9}{'%pos '+second:>9}"
+              f"{'Pos. recall':>20}{'Neg. recall':>20}{'Agr %':>8}{'κ_bin':>8}"
+              f"{'Exact %':>9}{'±1 %':>8}{'κ_w':>8}{'Δ':>7}")
+
+    header("H", "J")
     agr_rows = []
 
     def line(lab: str, human: List[int], other: List[int]) -> None:
         s = agree(human, other)
-        # The dagger marks a row with fewer than three negative human ratings:
-        # kappa there has almost no disagreement to correct against and must not
-        # be read as evidence of poor agreement.
         dag = s["neg_n"] < 3
-        nr = "n/a" if s["neg_rec"] is None else f"{s['neg_rec']:.0f}% ({round(s['neg_rec']*s['neg_n']/100)}/{s['neg_n']})"
-        agr_rows.append((lab, s, dag, nr))
-        print(f"  {lab:<30}{s['n']:>4}{s['pos_h']:>8.0f}{s['pos_o']:>8.0f}{s['agr']:>6.0f}"
-              f"{s['exact']:>7.0f}{s['within1']:>6.0f}{fmt(s['kw'], 2, dag):>8}{nr:>12}{s['delta']:>+7.2f}")
+        pr, nr = recall_cell(s, "pos"), recall_cell(s, "neg")
+        agr_rows.append((lab, s, dag, pr, nr))
+        print(f"  {lab:<30}{s['n']:>5}{s['pos_h']:>9.2f}{s['pos_o']:>9.2f}"
+              f"{pr:>20}{nr:>20}{s['agr']:>8.2f}{fmt(s['kappa_bin']):>8}"
+              f"{s['exact']:>9.2f}{s['within1']:>8.2f}{fmt(s['kw'], 2, dag):>8}{s['delta']:>+7.2f}")
 
     pooled_h, pooled_j = [], []
     for d, col, lab in dims:
@@ -194,11 +213,10 @@ def report(scores, key, humans, dims, judge, cols, latex):
         line(lab, h, j)
     line("ALL (3 dimensions pooled)", pooled_h, pooled_j)
 
-    # The ceiling. Judge-human agreement means nothing without the number two
-    # people reach on the same items with the same rubric.
+    # Each human pair provides a separate reference comparison.
     for left, right in combinations(names, 2):
-        print(f"Human pair: {left} vs {right}")
-        print()
+        print(f"Human pair: A = {left}, B = {right}")
+        header("A", "B")
         ph, pj = [], []
         for d, col, lab in dims:
             a = [int(humans[left][i][col]) for i in ids]
@@ -207,6 +225,7 @@ def report(scores, key, humans, dims, judge, cols, latex):
             pj += b
             line(f"human–human · {lab}", a, b)
         line("human–human · ALL (ceiling)", ph, pj)
+    print("† Fewer than three negative ratings from the first rater.")
 
     # -------------------------------------------------------------- by model
     print("\nBY GENERATOR — human scores over the annotated narratives")
@@ -241,13 +260,17 @@ def report(scores, key, humans, dims, judge, cols, latex):
         for lab, cells in rater_rows:
             print(f"{lab} & {len(ids)} & " + pm(cells) + r" \\")
         print("\n% ---- agreement ----")
-        for lab, s, dag, nr in agr_rows:
+        print("% comparison, n, positive H, positive J, positive recall, negative recall, "
+              "binary agreement, binary kappa, exact, within one, weighted kappa, delta")
+        for lab, s, dag, pr, nr in agr_rows:
             kw = fmt(s["kw"], 2).replace("n/a", "--")
             if dag and s["kw"] is not None:
                 kw += r"$^\dagger$"
-            print(f"{lab} & {s['n']} & {s['pos_h']:.0f} & {s['pos_o']:.0f} & {s['agr']:.0f} & "
-                  f"{s['exact']:.0f} & {s['within1']:.0f} & {kw} & {nr.replace('%', chr(92) + '%')} & "
-                  f"{s['delta']:+.2f}" + r" \\")
+            recalls = f"{pr} & {nr}".replace("%", r"\%").replace("n/a", "--")
+            kb = fmt(s["kappa_bin"]).replace("n/a", "--")
+            print(f"{lab} & {s['n']} & {s['pos_h']:.2f} & {s['pos_o']:.2f} & {recalls} & "
+                  f"{s['agr']:.2f} & {kb} & {s['exact']:.2f} & {s['within1']:.2f} & "
+                  f"{kw} & {s['delta']:+.2f}" + r" \\")
         print("\n% ---- by generator ----")
         for m, n, cells in model_rows:
             print(f"{m} & {n} & " + pm(cells) + r" \\")
